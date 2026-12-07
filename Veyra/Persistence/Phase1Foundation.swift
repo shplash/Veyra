@@ -69,49 +69,52 @@ enum RepositoryError: Error, Equatable, LocalizedError, Sendable {
 
 @MainActor
 protocol ProjectRepository {
-    func create(name: String, description: String) throws -> ProjectRecord
-    func fetch(id: UUID) throws -> ProjectRecord?
-    func fetchAll() throws -> [ProjectRecord]
-    func update(id: UUID, name: String, description: String) throws -> ProjectRecord
-    func delete(id: UUID) throws
+    func createProject(name: String, description: String) throws -> ProjectRecord
+    func project(id: UUID) throws -> ProjectRecord?
+    func allProjects() throws -> [ProjectRecord]
+    func updateProject(id: UUID, name: String, description: String) throws -> ProjectRecord
+    func deleteProject(id: UUID) throws
 }
 
 @MainActor
 protocol ConversationRepository {
-    func create(title: String, projectID: UUID?) throws -> ConversationRecord
-    func fetch(id: UUID) throws -> ConversationRecord?
-    func fetchAll(projectID: UUID?) throws -> [ConversationRecord]
-    func rename(id: UUID, title: String) throws -> ConversationRecord
-    func delete(id: UUID) throws
+    func createConversation(title: String, projectID: UUID?) throws -> ConversationRecord
+    func conversation(id: UUID) throws -> ConversationRecord?
+    func conversations(projectID: UUID?) throws -> [ConversationRecord]
+    func renameConversation(id: UUID, title: String) throws -> ConversationRecord
+    func deleteConversation(id: UUID) throws
 }
 
 @MainActor
 protocol MessageRepository {
-    func append(
+    func appendMessage(
         conversationID: UUID,
         role: MessageRole,
         kind: MessageKind,
         body: String
     ) throws -> MessageRecord
-    func fetchAll(conversationID: UUID) throws -> [MessageRecord]
-    func delete(id: UUID) throws
+    func messages(conversationID: UUID) throws -> [MessageRecord]
+    func deleteMessage(id: UUID) throws
 }
 
 @MainActor
 protocol ProviderAccountRepository {
-    func create(configuration: ProviderAccountConfiguration, credentialReference: String) throws -> ProviderAccountRecord
-    func fetch(id: UUID) throws -> ProviderAccountRecord?
-    func fetchAll() throws -> [ProviderAccountRecord]
+    func createProviderAccount(
+        configuration: ProviderAccountConfiguration,
+        credentialReference: String
+    ) throws -> ProviderAccountRecord
+    func providerAccount(id: UUID) throws -> ProviderAccountRecord?
+    func allProviderAccounts() throws -> [ProviderAccountRecord]
     func replaceCredentialReference(accountID: UUID, credentialReference: String) throws -> ProviderAccountRecord
-    func delete(id: UUID) throws
+    func deleteProviderAccount(id: UUID) throws
 }
 
 @MainActor
 protocol AgentRunRepository {
-    func create(conversationID: UUID?) throws -> AgentRunRecord
-    func transition(id: UUID, to state: AgentRunState, errorCode: String?) throws -> AgentRunRecord
-    func fetch(id: UUID) throws -> AgentRunRecord?
-    func delete(id: UUID) throws
+    func createAgentRun(conversationID: UUID?) throws -> AgentRunRecord
+    func transitionAgentRun(id: UUID, to state: AgentRunState, errorCode: String?) throws -> AgentRunRecord
+    func agentRun(id: UUID) throws -> AgentRunRecord?
+    func deleteAgentRun(id: UUID) throws
 }
 
 @MainActor
@@ -124,7 +127,7 @@ final class SwiftDataRepository: ProjectRepository, ConversationRepository, Mess
         self.now = now
     }
 
-    func create(name: String, description: String) throws -> ProjectRecord {
+    func createProject(name: String, description: String) throws -> ProjectRecord {
         let timestamp = now()
         let model = VeyraProject(
             name: name,
@@ -137,11 +140,11 @@ final class SwiftDataRepository: ProjectRepository, ConversationRepository, Mess
         return projectRecord(model)
     }
 
-    func fetch(id: UUID) throws -> ProjectRecord? {
-        try fetchProject(id: id).map(projectRecord)
+    func project(id: UUID) throws -> ProjectRecord? {
+        try projectModel(id: id).map(projectRecord)
     }
 
-    func fetchAll() throws -> [ProjectRecord] {
+    func allProjects() throws -> [ProjectRecord] {
         var descriptor = FetchDescriptor<VeyraProject>(
             sortBy: [SortDescriptor(\.updatedAt, order: .reverse)]
         )
@@ -149,8 +152,8 @@ final class SwiftDataRepository: ProjectRepository, ConversationRepository, Mess
         return try context.fetch(descriptor).map(projectRecord)
     }
 
-    func update(id: UUID, name: String, description: String) throws -> ProjectRecord {
-        guard let model = try fetchProject(id: id) else { throw RepositoryError.notFound }
+    func updateProject(id: UUID, name: String, description: String) throws -> ProjectRecord {
+        guard let model = try projectModel(id: id) else { throw RepositoryError.notFound }
         model.name = name
         model.projectDescription = description
         model.touch(at: now())
@@ -158,16 +161,16 @@ final class SwiftDataRepository: ProjectRepository, ConversationRepository, Mess
         return projectRecord(model)
     }
 
-    func delete(id: UUID) throws {
-        guard let model = try fetchProject(id: id) else { throw RepositoryError.notFound }
+    func deleteProject(id: UUID) throws {
+        guard let model = try projectModel(id: id) else { throw RepositoryError.notFound }
         context.delete(model)
         try save()
     }
 
-    func create(title: String, projectID: UUID?) throws -> ConversationRecord {
+    func createConversation(title: String, projectID: UUID?) throws -> ConversationRecord {
         let project: VeyraProject?
         if let projectID {
-            guard let found = try fetchProject(id: projectID) else {
+            guard let found = try projectModel(id: projectID) else {
                 throw RepositoryError.invalidRelationship
             }
             project = found
@@ -187,11 +190,11 @@ final class SwiftDataRepository: ProjectRepository, ConversationRepository, Mess
         return conversationRecord(model)
     }
 
-    func fetch(id: UUID) throws -> ConversationRecord? {
-        try fetchConversation(id: id).map(conversationRecord)
+    func conversation(id: UUID) throws -> ConversationRecord? {
+        try conversationModel(id: id).map(conversationRecord)
     }
 
-    func fetchAll(projectID: UUID?) throws -> [ConversationRecord] {
+    func conversations(projectID: UUID?) throws -> [ConversationRecord] {
         let descriptor: FetchDescriptor<Conversation>
         if let projectID {
             descriptor = FetchDescriptor(
@@ -206,54 +209,55 @@ final class SwiftDataRepository: ProjectRepository, ConversationRepository, Mess
         return try context.fetch(descriptor).map(conversationRecord)
     }
 
-    func rename(id: UUID, title: String) throws -> ConversationRecord {
-        guard let model = try fetchConversation(id: id) else { throw RepositoryError.notFound }
+    func renameConversation(id: UUID, title: String) throws -> ConversationRecord {
+        guard let model = try conversationModel(id: id) else { throw RepositoryError.notFound }
         model.rename(to: title, at: now())
         try save()
         return conversationRecord(model)
     }
 
     func deleteConversation(id: UUID) throws {
-        guard let model = try fetchConversation(id: id) else { throw RepositoryError.notFound }
+        guard let model = try conversationModel(id: id) else { throw RepositoryError.notFound }
         context.delete(model)
         try save()
     }
 
-    func append(
+    func appendMessage(
         conversationID: UUID,
         role: MessageRole,
         kind: MessageKind,
         body: String
     ) throws -> MessageRecord {
-        guard let conversation = try fetchConversation(id: conversationID) else {
+        guard let conversation = try conversationModel(id: conversationID) else {
             throw RepositoryError.invalidRelationship
         }
-        let existing = try fetchMessages(conversationID: conversationID)
+        let existing = try messageModels(conversationID: conversationID)
+        let timestamp = now()
         let model = Message(
             role: role,
             kind: kind,
             body: body,
             sequence: (existing.last?.sequence ?? -1) + 1,
-            createdAt: now(),
+            createdAt: timestamp,
             conversation: conversation
         )
         context.insert(model)
-        conversation.updatedAt = now()
+        conversation.updatedAt = timestamp
         try save()
         return messageRecord(model)
     }
 
-    func fetchAll(conversationID: UUID) throws -> [MessageRecord] {
-        try fetchMessages(conversationID: conversationID).map(messageRecord)
+    func messages(conversationID: UUID) throws -> [MessageRecord] {
+        try messageModels(conversationID: conversationID).map(messageRecord)
     }
 
     func deleteMessage(id: UUID) throws {
-        guard let model = try fetchMessage(id: id) else { throw RepositoryError.notFound }
+        guard let model = try messageModel(id: id) else { throw RepositoryError.notFound }
         context.delete(model)
         try save()
     }
 
-    func create(
+    func createProviderAccount(
         configuration: ProviderAccountConfiguration,
         credentialReference: String
     ) throws -> ProviderAccountRecord {
@@ -271,11 +275,11 @@ final class SwiftDataRepository: ProjectRepository, ConversationRepository, Mess
         return try providerRecord(model)
     }
 
-    func fetchProviderAccount(id: UUID) throws -> ProviderAccountRecord? {
-        try fetchProvider(id: id).map { try providerRecord($0) }
+    func providerAccount(id: UUID) throws -> ProviderAccountRecord? {
+        try providerModel(id: id).map { try providerRecord($0) }
     }
 
-    func fetchAllProviderAccounts() throws -> [ProviderAccountRecord] {
+    func allProviderAccounts() throws -> [ProviderAccountRecord] {
         try context.fetch(FetchDescriptor<ProviderAccount>(sortBy: [SortDescriptor(\.displayName)]))
             .map(providerRecord)
     }
@@ -284,7 +288,7 @@ final class SwiftDataRepository: ProjectRepository, ConversationRepository, Mess
         accountID: UUID,
         credentialReference: String
     ) throws -> ProviderAccountRecord {
-        guard let model = try fetchProvider(id: accountID) else { throw RepositoryError.notFound }
+        guard let model = try providerModel(id: accountID) else { throw RepositoryError.notFound }
         model.credentialReference = credentialReference
         model.updatedAt = now()
         try save()
@@ -292,15 +296,15 @@ final class SwiftDataRepository: ProjectRepository, ConversationRepository, Mess
     }
 
     func deleteProviderAccount(id: UUID) throws {
-        guard let model = try fetchProvider(id: id) else { throw RepositoryError.notFound }
+        guard let model = try providerModel(id: id) else { throw RepositoryError.notFound }
         context.delete(model)
         try save()
     }
 
-    func create(conversationID: UUID?) throws -> AgentRunRecord {
+    func createAgentRun(conversationID: UUID?) throws -> AgentRunRecord {
         let conversation: Conversation?
         if let conversationID {
-            guard let found = try fetchConversation(id: conversationID) else {
+            guard let found = try conversationModel(id: conversationID) else {
                 throw RepositoryError.invalidRelationship
             }
             conversation = found
@@ -318,8 +322,8 @@ final class SwiftDataRepository: ProjectRepository, ConversationRepository, Mess
         return agentRunRecord(model)
     }
 
-    func transition(id: UUID, to state: AgentRunState, errorCode: String?) throws -> AgentRunRecord {
-        guard let model = try fetchRun(id: id) else { throw RepositoryError.notFound }
+    func transitionAgentRun(id: UUID, to state: AgentRunState, errorCode: String?) throws -> AgentRunRecord {
+        guard let model = try runModel(id: id) else { throw RepositoryError.notFound }
         model.stateRawValue = state.rawValue
         model.updatedAt = now()
         model.errorCode = errorCode
@@ -330,48 +334,48 @@ final class SwiftDataRepository: ProjectRepository, ConversationRepository, Mess
         return agentRunRecord(model)
     }
 
-    func fetchAgentRun(id: UUID) throws -> AgentRunRecord? {
-        try fetchRun(id: id).map(agentRunRecord)
+    func agentRun(id: UUID) throws -> AgentRunRecord? {
+        try runModel(id: id).map(agentRunRecord)
     }
 
     func deleteAgentRun(id: UUID) throws {
-        guard let model = try fetchRun(id: id) else { throw RepositoryError.notFound }
+        guard let model = try runModel(id: id) else { throw RepositoryError.notFound }
         context.delete(model)
         try save()
     }
 
-    private func fetchProject(id: UUID) throws -> VeyraProject? {
+    private func projectModel(id: UUID) throws -> VeyraProject? {
         var descriptor = FetchDescriptor<VeyraProject>(predicate: #Predicate { $0.id == id })
         descriptor.fetchLimit = 1
         return try context.fetch(descriptor).first
     }
 
-    private func fetchConversation(id: UUID) throws -> Conversation? {
+    private func conversationModel(id: UUID) throws -> Conversation? {
         var descriptor = FetchDescriptor<Conversation>(predicate: #Predicate { $0.id == id })
         descriptor.fetchLimit = 1
         return try context.fetch(descriptor).first
     }
 
-    private func fetchMessages(conversationID: UUID) throws -> [Message] {
+    private func messageModels(conversationID: UUID) throws -> [Message] {
         try context.fetch(FetchDescriptor<Message>(
             predicate: #Predicate { $0.conversation?.id == conversationID },
             sortBy: [SortDescriptor(\.sequence)]
         ))
     }
 
-    private func fetchMessage(id: UUID) throws -> Message? {
+    private func messageModel(id: UUID) throws -> Message? {
         var descriptor = FetchDescriptor<Message>(predicate: #Predicate { $0.id == id })
         descriptor.fetchLimit = 1
         return try context.fetch(descriptor).first
     }
 
-    private func fetchProvider(id: UUID) throws -> ProviderAccount? {
+    private func providerModel(id: UUID) throws -> ProviderAccount? {
         var descriptor = FetchDescriptor<ProviderAccount>(predicate: #Predicate { $0.id == id })
         descriptor.fetchLimit = 1
         return try context.fetch(descriptor).first
     }
 
-    private func fetchRun(id: UUID) throws -> AgentRun? {
+    private func runModel(id: UUID) throws -> AgentRun? {
         var descriptor = FetchDescriptor<AgentRun>(predicate: #Predicate { $0.id == id })
         descriptor.fetchLimit = 1
         return try context.fetch(descriptor).first
@@ -447,24 +451,6 @@ final class SwiftDataRepository: ProjectRepository, ConversationRepository, Mess
             errorCode: model.errorCode
         )
     }
-}
-
-// Protocol disambiguation helpers keep the public repository contracts concise.
-extension SwiftDataRepository {
-    func delete(id: UUID) throws { try deleteProject(id: id) }
-    func fetch(id: UUID) throws -> ConversationRecord? { try fetchConversation(id: id).map(conversationRecord) }
-    func deleteProject(id: UUID) throws {
-        guard let model = try fetchProject(id: id) else { throw RepositoryError.notFound }
-        context.delete(model)
-        try save()
-    }
-    func delete(id: UUID) throws -> Void { try deleteConversation(id: id) }
-    func delete(id: UUID, recordType: MessageRecord.Type) throws { try deleteMessage(id: id) }
-    func fetch(id: UUID) throws -> ProviderAccountRecord? { try fetchProviderAccount(id: id) }
-    func fetchAll() throws -> [ProviderAccountRecord] { try fetchAllProviderAccounts() }
-    func delete(id: UUID) throws { try deleteProviderAccount(id: id) }
-    func fetch(id: UUID) throws -> AgentRunRecord? { try fetchAgentRun(id: id) }
-    func delete(id: UUID) throws { try deleteAgentRun(id: id) }
 }
 
 // MARK: - Attachment files
