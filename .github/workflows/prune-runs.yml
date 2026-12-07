@@ -1,0 +1,137 @@
+name: Prune workflow runs
+
+# Scope: ALL GitHub Actions workflow runs in this repository.
+# Retention: the newest runs are kept; only older COMPLETED runs are deleted.
+# The run executing this workflow is never deleted.
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Preview only. Leave enabled to list what would be deleted without deleting anything.'
+        type: boolean
+        default: true
+      keep:
+        description: 'Number of newest repository workflow runs to retain.'
+        type: string
+        default: '2'
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: prune-runs
+  cancel-in-progress: false
+
+jobs:
+  prune:
+    name: Retain the newest runs and delete older completed runs
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Prune older completed workflow runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          KEEP_INPUT: ${{ inputs.keep }}
+          CURRENT_RUN_ID: ${{ github.run_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          KEEP="${KEEP_INPUT:-2}"
+          if ! printf '%s' "$KEEP" | grep -Eq '^[1-9][0-9]*$'; then
+            echo "Retention input must be a positive whole number, received '$KEEP'." >&2
+            exit 1
+          fi
+
+          echo "================ Prune scope ================"
+          echo "Repository:        $REPO"
+          echo "Scope:             every GitHub Actions workflow run in this repository"
+          echo "Retain:            the $KEEP newest runs by creation time"
+          echo "Delete:            only older runs whose status is 'completed'"
+          echo "Never delete:      in-progress, queued, waiting or pending runs"
+          echo "Never delete:      this prune run ($CURRENT_RUN_ID)"
+          echo "Dry run:           ${DRY_RUN}"
+          echo "============================================="
+
+          if ! gh api --paginate "repos/$REPO/actions/runs?per_page=100" \
+            --jq '.workflow_runs[] | [(.id|tostring), .status, .created_at, (.name // "unnamed")] | @tsv' \
+            > all-runs.tsv; then
+            echo "Could not list workflow runs for $REPO." >&2
+            exit 1
+          fi
+
+          sort -t$'\t' -k3,3r all-runs.tsv > runs.tsv
+
+          total="$(wc -l < runs.tsv | tr -d ' ')"
+          echo "Discovered $total workflow run(s)."
+
+          if [ "$total" -le "$KEEP" ]; then
+            echo "At most $KEEP run(s) exist; nothing is eligible for deletion."
+            cat runs.tsv
+            exit 0
+          fi
+
+          echo "--- Retained (newest $KEEP) ---"
+          head -n "$KEEP" runs.tsv | while IFS=$'\t' read -r id status created name; do
+            echo "RETAIN  $id  $created  $status  $name"
+          done
+
+          deleted=0
+          skipped=0
+          failed=0
+          previewed=0
+
+          echo "--- Older runs ---"
+          while IFS=$'\t' read -r id status created name; do
+            [ -z "${id:-}" ] && continue
+
+            if [ "$id" = "$CURRENT_RUN_ID" ]; then
+              echo "SKIP    $id  $created  $status  $name  (this prune run)"
+              skipped=$((skipped + 1))
+              continue
+            fi
+
+            if [ "$status" != "completed" ]; then
+              echo "SKIP    $id  $created  $status  $name  (not completed)"
+              skipped=$((skipped + 1))
+              continue
+            fi
+
+            if [ "$DRY_RUN" = "true" ]; then
+              echo "PREVIEW $id  $created  $status  $name  (would be deleted)"
+              previewed=$((previewed + 1))
+              continue
+            fi
+
+            echo "DELETE  $id  $created  $status  $name"
+            if gh api -X DELETE "repos/$REPO/actions/runs/$id" >/dev/null; then
+              deleted=$((deleted + 1))
+            else
+              echo "FAILED  $id  could not be deleted; continuing safely."
+              failed=$((failed + 1))
+            fi
+          done < <(tail -n +$((KEEP + 1)) runs.tsv)
+
+          echo "================ Prune summary ================"
+          echo "Total runs seen:   $total"
+          echo "Retained newest:   $KEEP"
+          if [ "$DRY_RUN" = "true" ]; then
+            echo "Would delete:      $previewed"
+            echo "Deleted:           0 (dry run)"
+          else
+            echo "Deleted:           $deleted"
+          fi
+          echo "Skipped:           $skipped"
+          echo "Deletion failures: $failed"
+          echo "=============================================="
+
+          if [ "$DRY_RUN" = "true" ]; then
+            echo "Dry run complete. Re-run with 'Preview only' disabled to delete the previewed runs."
+          else
+            echo "Prune pass complete."
+          fi
