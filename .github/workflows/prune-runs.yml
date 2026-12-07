@@ -1,0 +1,56 @@
+name: Prune workflow runs
+
+on:
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: prune-runs
+  cancel-in-progress: false
+
+jobs:
+  prune:
+    name: Keep the two newest runs, delete the rest
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Delete all but the two newest runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          gh api --paginate "repos/$REPO/actions/runs?per_page=100" \
+            --jq '.workflow_runs[] | [.id, .status, .created_at, .name] | @tsv' \
+            | sort -k3 -r > runs.tsv
+
+          total="$(wc -l < runs.tsv | tr -d ' ')"
+          if [ "$total" -le 2 ]; then
+            echo "Only $total run(s); nothing to delete."
+            cat runs.tsv
+            exit 0
+          fi
+
+          echo "Retaining the two newest runs:"
+          head -n 2 runs.tsv | while IFS=$'\t' read -r id status created name; do
+            echo "Keeping $id ($created, $status, $name)"
+          done
+
+          tail -n +3 runs.tsv | while IFS=$'\t' read -r id status created name; do
+            if [ "$status" != "completed" ]; then
+              echo "Skipping $id ($created, $status, $name): run is not completed."
+              continue
+            fi
+
+            echo "Deleting $id ($created, $status, $name)"
+            gh api -X DELETE "repos/$REPO/actions/runs/$id" >/dev/null || \
+              echo "Could not delete $id; continuing safely."
+          done
+
+          echo "Prune pass complete."

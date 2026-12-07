@@ -1,0 +1,186 @@
+name: Build IPA
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-ipa-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build, test and package
+    runs-on: macos-15
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select Xcode
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          XCODE_PATH="$(find /Applications -maxdepth 1 -type d -name 'Xcode_16*.app' -print | sort -V | tail -n 1)"
+          if [ -z "$XCODE_PATH" ]; then
+            echo "No Xcode 16 installation is available on this runner." >&2
+            ls -1 /Applications | grep '^Xcode' || true
+            exit 1
+          fi
+
+          sudo xcode-select -s "$XCODE_PATH/Contents/Developer"
+          xcodebuild -version
+          xcrun simctl list runtimes
+
+      - name: Inspect project
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -list -project Veyra.xcodeproj
+          xcodebuild \
+            -project Veyra.xcodeproj \
+            -scheme Veyra \
+            -configuration Release \
+            -showBuildSettings > "$RUNNER_TEMP/veyra-build-settings.txt"
+
+          grep -E '^[[:space:]]*(PRODUCT_NAME|PRODUCT_BUNDLE_IDENTIFIER|IPHONEOS_DEPLOYMENT_TARGET|SWIFT_VERSION|MARKETING_VERSION|CURRENT_PROJECT_VERSION|ASSETCATALOG_COMPILER_APPICON_NAME)[[:space:]]*=' \
+            "$RUNNER_TEMP/veyra-build-settings.txt" || true
+
+      - name: Resolve simulator
+        id: simulator
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          DEVICE_ID="$(xcrun simctl list devices available -j | python3 -c '
+          import json
+          import sys
+
+          devices = json.load(sys.stdin).get("devices", {})
+          for runtime, entries in devices.items():
+              if "iOS" not in runtime:
+                  continue
+              for device in entries:
+                  if device.get("isAvailable") and device.get("name", "").startswith("iPhone"):
+                      print(device["udid"])
+                      raise SystemExit(0)
+          raise SystemExit("No available iPhone simulator was found")
+          ')"
+
+          echo "id=$DEVICE_ID" >> "$GITHUB_OUTPUT"
+          echo "Using simulator $DEVICE_ID"
+
+      - name: Run VeyraTests
+        shell: bash
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project Veyra.xcodeproj \
+            -scheme Veyra \
+            -configuration Debug \
+            -destination 'platform=iOS Simulator,id=${{ steps.simulator.outputs.id }}' \
+            -derivedDataPath build/test-derived-data \
+            -resultBundlePath build/VeyraTests.xcresult \
+            CODE_SIGNING_ALLOWED=NO \
+            test 2>&1 | tee build/xcodebuild-test.log
+
+      - name: Build unsigned Release app
+        shell: bash
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project Veyra.xcodeproj \
+            -scheme Veyra \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/release-derived-data \
+            CODE_SIGNING_ALLOWED=NO \
+            CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
+            build 2>&1 | tee build/xcodebuild-release.log
+
+      - name: Verify app metadata and package IPA
+        id: package
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          APP="build/release-derived-data/Build/Products/Release-iphoneos/Veyra.app"
+          PLIST="$APP/Info.plist"
+          IPA="Veyra.ipa"
+
+          test -d "$APP"
+          test -f "$PLIST"
+
+          VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$PLIST")"
+          BUILD="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$PLIST")"
+          BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$PLIST")"
+
+          echo "Built VEYRA $VERSION (build $BUILD, bundle $BUNDLE_ID) from run ${{ github.run_number }}"
+          if [ "$BUILD" != "${{ github.run_number }}" ]; then
+            echo "The app reports build $BUILD but this workflow run is ${{ github.run_number }}." >&2
+            exit 1
+          fi
+
+          rm -rf Payload "$IPA"
+          mkdir Payload
+          ditto "$APP" "Payload/Veyra.app"
+          ditto -c -k --sequesterRsrc --keepParent Payload "$IPA"
+
+          unzip -t "$IPA"
+          unzip -l "$IPA" | tee build/ipa-contents.txt
+          unzip -l "$IPA" | grep -q 'Payload/Veyra.app/'
+
+          ASSET_NAME="Veyra-$VERSION-$BUILD.ipa"
+          cp "$IPA" "$ASSET_NAME"
+
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "build=$BUILD" >> "$GITHUB_OUTPUT"
+          echo "asset=$ASSET_NAME" >> "$GITHUB_OUTPUT"
+
+      - name: Upload diagnostic logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase-0-diagnostics-${{ github.run_number }}
+          path: |
+            build/*.log
+            build/*.xcresult
+            build/ipa-contents.txt
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Attach IPA to private draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASSET_NAME: ${{ steps.package.outputs.asset }}
+          VERSION: ${{ steps.package.outputs.version }}
+          BUILD: ${{ steps.package.outputs.build }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          TAG="builds"
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$TAG" \
+              --draft \
+              --title "VEYRA builds" \
+              --notes "Private draft release containing the latest unsigned VEYRA CI build. The IPA requires signing before installation on a normal iPhone." \
+              --repo "$GITHUB_REPOSITORY"
+          fi
+
+          gh release upload "$TAG" "$ASSET_NAME" --clobber --repo "$GITHUB_REPOSITORY"
+
+          while IFS= read -r asset; do
+            [ -z "$asset" ] && continue
+            [ "$asset" = "$ASSET_NAME" ] && continue
+            echo "Removing obsolete draft-release asset: $asset"
+            gh release delete-asset "$TAG" "$asset" --yes --repo "$GITHUB_REPOSITORY" || \
+              echo "Could not delete obsolete asset $asset; continuing safely."
+          done < <(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+
+          echo "Uploaded VEYRA $VERSION (build $BUILD) as $ASSET_NAME"
