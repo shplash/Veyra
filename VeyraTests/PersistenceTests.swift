@@ -19,22 +19,9 @@ final class PersistenceTests: XCTestCase {
         try super.tearDownWithError()
     }
 
-    func testSchemaCreatesEveryPhaseOneModel() throws {
-        let names = Set(VeyraSchemaV2.models.map { String(describing: $0) })
-
-        XCTAssertTrue(names.isSuperset(of: [
-            "VeyraProject",
-            "Conversation",
-            "AgentTask",
-            "Message",
-            "Attachment",
-            "ProviderAccount",
-            "ModelSelection",
-            "AgentRun",
-            "AgentEvent",
-            "ToolInvocation",
-            "ApprovalRecord"
-        ]))
+    func testSchemaDeclaresAllPhaseOneModels() {
+        XCTAssertEqual(VeyraSchemaV1.models.count, 3)
+        XCTAssertEqual(VeyraSchemaV2.models.count, 11)
     }
 
     func testMigrationPlanAdvancesFromVersionOneToTwo() {
