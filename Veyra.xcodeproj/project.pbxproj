@@ -20,7 +20,14 @@
 		A1000000000000000000000B /* ProjectsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000000B /* ProjectsView.swift */; };
 		A1000000000000000000000C /* ActivityView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000000C /* ActivityView.swift */; };
 		A1000000000000000000000D /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000000D /* SettingsView.swift */; };
+		A1000000000000000000000E /* VeyraSchema.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000000E /* VeyraSchema.swift */; };
+		A1000000000000000000000F /* Phase1Foundation.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000000F /* Phase1Foundation.swift */; };
+		A10000000000000000000010 /* ProviderContracts.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000010 /* ProviderContracts.swift */; };
 		A20000000000000000000001 /* VeyraModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000001 /* VeyraModelTests.swift */; };
+		A20000000000000000000002 /* PersistenceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000002 /* PersistenceTests.swift */; };
+		A20000000000000000000003 /* AttachmentStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000003 /* AttachmentStoreTests.swift */; };
+		A20000000000000000000004 /* KeychainCredentialStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000004 /* KeychainCredentialStoreTests.swift */; };
+		A20000000000000000000005 /* ProviderContractTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000005 /* ProviderContractTests.swift */; };
 		A30000000000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B30000000000000000000001 /* Assets.xcassets */; };
 		A30000000000000000000002 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = B30000000000000000000002 /* PrivacyInfo.xcprivacy */; };
 		A40000000000000000000001 /* XCTest.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = B40000000000000000000001 /* XCTest.framework */; };
@@ -50,7 +57,14 @@
 		B1000000000000000000000B /* ProjectsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectsView.swift; sourceTree = "<group>"; };
 		B1000000000000000000000C /* ActivityView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActivityView.swift; sourceTree = "<group>"; };
 		B1000000000000000000000D /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
+		B1000000000000000000000E /* VeyraSchema.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VeyraSchema.swift; sourceTree = "<group>"; };
+		B1000000000000000000000F /* Phase1Foundation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Phase1Foundation.swift; sourceTree = "<group>"; };
+		B10000000000000000000010 /* ProviderContracts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProviderContracts.swift; sourceTree = "<group>"; };
 		B20000000000000000000001 /* VeyraModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VeyraModelTests.swift; sourceTree = "<group>"; };
+		B20000000000000000000002 /* PersistenceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersistenceTests.swift; sourceTree = "<group>"; };
+		B20000000000000000000003 /* AttachmentStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttachmentStoreTests.swift; sourceTree = "<group>"; };
+		B20000000000000000000004 /* KeychainCredentialStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainCredentialStoreTests.swift; sourceTree = "<group>"; };
+		B20000000000000000000005 /* ProviderContractTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProviderContractTests.swift; sourceTree = "<group>"; };
 		B30000000000000000000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		B30000000000000000000002 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		B40000000000000000000001 /* XCTest.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = XCTest.framework; path = System/Library/Frameworks/XCTest.framework; sourceTree = SDKROOT; };
@@ -93,6 +107,7 @@
 				C01000000000000000000001 /* App */,
 				C01100000000000000000001 /* DesignSystem */,
 				C01200000000000000000001 /* Persistence */,
+				C01500000000000000000001 /* Providers */,
 				C01300000000000000000001 /* Features */,
 				C01400000000000000000001 /* Resources */,
 			);
@@ -102,6 +117,10 @@
 		C00200000000000000000001 /* VeyraTests */ = {
 			isa = PBXGroup;
 			children = (
+				B20000000000000000000003 /* AttachmentStoreTests.swift */,
+				B20000000000000000000004 /* KeychainCredentialStoreTests.swift */,
+				B20000000000000000000002 /* PersistenceTests.swift */,
+				B20000000000000000000005 /* ProviderContractTests.swift */,
 				B20000000000000000000001 /* VeyraModelTests.swift */,
 			);
 			path = VeyraTests;
@@ -146,8 +165,18 @@
 			isa = PBXGroup;
 			children = (
 				C02000000000000000000001 /* Models */,
+				B1000000000000000000000F /* Phase1Foundation.swift */,
+				B1000000000000000000000E /* VeyraSchema.swift */,
 			);
 			path = Persistence;
+			sourceTree = "<group>";
+		};
+		C01500000000000000000001 /* Providers */ = {
+			isa = PBXGroup;
+			children = (
+				B10000000000000000000010 /* ProviderContracts.swift */,
+			);
+			path = Providers;
 			sourceTree = "<group>";
 		};
 		C02000000000000000000001 /* Models */ = {
@@ -294,7 +323,10 @@
 				A10000000000000000000003 /* VeyraTheme.swift in Sources */,
 				A10000000000000000000007 /* AgentTask.swift in Sources */,
 				A10000000000000000000006 /* Conversation.swift in Sources */,
+				A1000000000000000000000F /* Phase1Foundation.swift in Sources */,
+				A10000000000000000000010 /* ProviderContracts.swift in Sources */,
 				A10000000000000000000005 /* VeyraProject.swift in Sources */,
+				A1000000000000000000000E /* VeyraSchema.swift in Sources */,
 				A10000000000000000000008 /* RootTabView.swift in Sources */,
 				A10000000000000000000009 /* HomeView.swift in Sources */,
 				A1000000000000000000000A /* ConversationsView.swift in Sources */,
@@ -308,6 +340,10 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A20000000000000000000003 /* AttachmentStoreTests.swift in Sources */,
+				A20000000000000000000004 /* KeychainCredentialStoreTests.swift in Sources */,
+				A20000000000000000000002 /* PersistenceTests.swift in Sources */,
+				A20000000000000000000005 /* ProviderContractTests.swift in Sources */,
 				A20000000000000000000001 /* VeyraModelTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
