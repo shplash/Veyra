@@ -30,6 +30,14 @@ jobs:
     permissions:
       contents: read
 
+    env:
+      # One DerivedData root. Xcode keeps Debug-iphonesimulator and
+      # Release-iphoneos products in separate directories, so the test and
+      # Release builds cannot overwrite each other's output.
+      DERIVED_DATA_PATH: build/DerivedData
+      TEST_RESULT_BUNDLE: build/VeyraTests.xcresult
+      TIMING_FILE: build/ci-stage-timings.tsv
+
     outputs:
       version: ${{ steps.package.outputs.version }}
       build: ${{ steps.package.outputs.build }}
@@ -46,6 +54,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          mkdir -p build
+          start=$(date +%s)
 
           XCODE_PATH="$(find /Applications -maxdepth 1 -type d -name 'Xcode_16*.app' -print | sort -V | tail -n 1)"
           if [ -z "$XCODE_PATH" ]; then
@@ -56,28 +66,18 @@ jobs:
 
           sudo xcode-select -s "$XCODE_PATH/Contents/Developer"
           xcodebuild -version
-          xcrun simctl list runtimes
 
-      - name: Inspect project
-        shell: bash
-        run: |
-          set -euo pipefail
-          xcodebuild -list -project Veyra.xcodeproj
-          xcodebuild \
-            -project Veyra.xcodeproj \
-            -scheme Veyra \
-            -configuration Release \
-            -showBuildSettings > "$RUNNER_TEMP/veyra-build-settings.txt"
-
-          grep -E '^[[:space:]]*(PRODUCT_NAME|PRODUCT_BUNDLE_IDENTIFIER|IPHONEOS_DEPLOYMENT_TARGET|SWIFT_VERSION|MARKETING_VERSION|CURRENT_PROJECT_VERSION|ASSETCATALOG_COMPILER_APPICON_NAME)[[:space:]]*=' \
-            "$RUNNER_TEMP/veyra-build-settings.txt" || true
+          printf 'Select Xcode\t%s\n' "$(($(date +%s) - start))" >> "$TIMING_FILE"
 
       - name: Resolve simulator
         id: simulator
         shell: bash
         run: |
           set -euo pipefail
+          start=$(date +%s)
 
+          # Query only available devices. Enumerating every installed runtime
+          # adds time without affecting the destination that is selected.
           DEVICE_ID="$(xcrun simctl list devices available -j | python3 -c '
           import json
           import sys
@@ -96,46 +96,61 @@ jobs:
           echo "id=$DEVICE_ID" >> "$GITHUB_OUTPUT"
           echo "Using simulator $DEVICE_ID"
 
-      - name: Prepare build output directory
-        shell: bash
-        run: mkdir -p build
+          printf 'Resolve simulator\t%s\n' "$(($(date +%s) - start))" >> "$TIMING_FILE"
 
       - name: Run VeyraTests
         shell: bash
         run: |
           set -o pipefail
+          start=$(date +%s)
+
+          # Three small test cases do not benefit from cloned simulators or
+          # multiple workers, and cloning dominates the runtime.
           xcodebuild \
             -project Veyra.xcodeproj \
             -scheme Veyra \
             -configuration Debug \
             -destination 'platform=iOS Simulator,id=${{ steps.simulator.outputs.id }}' \
-            -derivedDataPath build/test-derived-data \
-            -resultBundlePath build/VeyraTests.xcresult \
+            -derivedDataPath "$DERIVED_DATA_PATH" \
+            -resultBundlePath "$TEST_RESULT_BUNDLE" \
+            -parallel-testing-enabled NO \
+            -maximum-parallel-testing-workers 1 \
             CODE_SIGNING_ALLOWED=NO \
             test 2>&1 | tee build/xcodebuild-test.log
+          STATUS=$?
+
+          printf 'Run VeyraTests\t%s\n' "$(($(date +%s) - start))" >> "$TIMING_FILE"
+          exit "$STATUS"
 
       - name: Build unsigned Release app
         shell: bash
         run: |
           set -o pipefail
+          start=$(date +%s)
+
           xcodebuild \
             -project Veyra.xcodeproj \
             -scheme Veyra \
             -configuration Release \
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
-            -derivedDataPath build/release-derived-data \
+            -derivedDataPath "$DERIVED_DATA_PATH" \
             CODE_SIGNING_ALLOWED=NO \
             CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
             build 2>&1 | tee build/xcodebuild-release.log
+          STATUS=$?
+
+          printf 'Build unsigned Release app\t%s\n' "$(($(date +%s) - start))" >> "$TIMING_FILE"
+          exit "$STATUS"
 
       - name: Verify app metadata and package IPA
         id: package
         shell: bash
         run: |
           set -euo pipefail
+          start=$(date +%s)
 
-          APP="build/release-derived-data/Build/Products/Release-iphoneos/Veyra.app"
+          APP="$DERIVED_DATA_PATH/Build/Products/Release-iphoneos/Veyra.app"
           PLIST="$APP/Info.plist"
           IPA="Veyra.ipa"
 
@@ -168,6 +183,8 @@ jobs:
           echo "build=$BUILD" >> "$GITHUB_OUTPUT"
           echo "asset=$ASSET_NAME" >> "$GITHUB_OUTPUT"
 
+          printf 'Verify metadata and package IPA\t%s\n' "$(($(date +%s) - start))" >> "$TIMING_FILE"
+
       - name: Upload IPA as workflow artifact
         if: always() && steps.package.outputs.asset != ''
         uses: actions/upload-artifact@v4
@@ -176,6 +193,30 @@ jobs:
           path: ${{ steps.package.outputs.asset }}
           if-no-files-found: error
           retention-days: 14
+
+      - name: Summarise stage timings
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [ ! -f "$TIMING_FILE" ]; then
+            echo "No stage timings were recorded."
+            exit 0
+          fi
+
+          {
+            echo "### Xcode workflow stage timings"
+            echo
+            echo "| Stage | Duration |"
+            echo "|---|---:|"
+            while IFS=$'\t' read -r stage seconds; do
+              [ -z "$stage" ] && continue
+              printf '| %s | %ss |\n' "$stage" "$seconds"
+            done < "$TIMING_FILE"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          cat "$TIMING_FILE"
 
       - name: Upload diagnostic logs on failure
         if: failure()
@@ -186,6 +227,7 @@ jobs:
             build/*.log
             build/*.xcresult
             build/ipa-contents.txt
+            build/ci-stage-timings.tsv
           if-no-files-found: ignore
           retention-days: 7
 
