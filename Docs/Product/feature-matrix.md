@@ -19,9 +19,12 @@ Status meanings:
 | Agent task records | Partial | SwiftData | Task-status round-trip XCTest passed in hosted CI | No agent creates tasks yet |
 | Local project creation/deletion | Partial | SwiftUI, SwiftData | Compiled in hosted CI; no UI test | No deletion confirmation or linked-resource policy yet |
 | Local conversation creation/deletion | Partial | SwiftUI, SwiftData | Compiled in hosted CI; no UI test | No message composer |
-| GitHub Actions build/test workflow | Implemented | GitHub Actions macOS 15, Xcode 16 | Run 47807414778 passed on 7 December 2026 | Manual draft-release path still requires post-merge verification |
-| Unsigned IPA packaging | Partial | Release device build, `ditto`, draft GitHub release | Release build, metadata and `Payload/Veyra.app` archive checks passed in run 47807414778 | Draft-release upload pending; IPA requires signing before normal-device installation |
-| Workflow-run pruning | Partial, unverified | GitHub Actions API, repository token | Safeguards implemented; manual run pending | Destructive behaviour must be observed on disposable completed runs |
+| GitHub Actions build/test workflow | Implemented | GitHub Actions macOS 15, Xcode 16 | Run 47807414778 passed on 7 December 2026 | Privilege split revalidated by the latest pull-request run; release path is separate |
+| CI privilege separation | Implemented | GitHub Actions job-level permissions | Verified by workflow definition and pull-request run behaviour | `build` holds `contents: read` only; `release` is `workflow_dispatch`-only and does not check out source |
+| Unsigned IPA packaging | Partial | Release device build, `ditto`, workflow artifact | Release build, metadata and `Payload/Veyra.app` archive checks passed in run 47807414778 | IPA requires signing before normal-device installation |
+| Private draft-release publication | Partial, unverified | Workflow artifact transfer, `gh release`, draft check | Implemented with draft verification, upload size verification and IPA-only cleanup; no manual dispatch has exercised it yet | Must not be described as verified until a real `workflow_dispatch` run completes it |
+| Draft-release asset cleanup safety | Partial, unverified | `gh release delete-asset`, name filtering | Logic restricted to `Veyra-*.ipa`; unrelated assets are explicitly preserved | Needs one manual dispatch with a deliberately unrelated test asset attached |
+| Workflow-run pruning | Partial, unverified | GitHub Actions API, repository token | Safeguards, dry-run preview, retention input and current-run protection implemented; manual run pending | Destructive behaviour must be observed on disposable completed runs, dry run first |
 | App icon | Planned | Approved VEYRA brand asset | None | Asset catalogue currently has no `AppIcon.appiconset` |
 | Provider abstraction | Planned | Provider-neutral contracts | None | Contracts should follow first vertical slice |
 | Secure API-key storage | Planned | Keychain Security framework | None | Must precede real provider setup |

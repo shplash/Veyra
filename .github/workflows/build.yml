@@ -11,8 +11,9 @@ on:
       - 'Veyra.xcodeproj/**'
       - '.github/workflows/build.yml'
 
+# Least privilege by default. Only the manual release job widens this.
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: build-ipa-${{ github.ref }}
@@ -24,9 +25,22 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 45
 
+    # This job compiles and runs pull-request controlled source.
+    # It must never hold a write-capable token.
+    permissions:
+      contents: read
+
+    outputs:
+      version: ${{ steps.package.outputs.version }}
+      build: ${{ steps.package.outputs.build }}
+      asset: ${{ steps.package.outputs.asset }}
+      artifact: veyra-ipa-${{ github.run_number }}
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Select Xcode
         shell: bash
@@ -175,34 +189,114 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-      - name: Attach IPA to private draft release
-        if: github.event_name == 'workflow_dispatch'
+  release:
+    name: Publish to private draft release
+    needs: build
+    # Manual dispatch only. Pull-request events can never reach this job.
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    # The only job allowed to mutate repository content.
+    # It deliberately does not check out or execute repository source.
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download the verified IPA artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.build.outputs.artifact }}
+          path: dist
+
+      - name: Attach IPA to the private draft release
         env:
           GH_TOKEN: ${{ github.token }}
-          ASSET_NAME: ${{ steps.package.outputs.asset }}
-          VERSION: ${{ steps.package.outputs.version }}
-          BUILD: ${{ steps.package.outputs.build }}
+          REPO: ${{ github.repository }}
+          ASSET_NAME: ${{ needs.build.outputs.asset }}
+          VERSION: ${{ needs.build.outputs.version }}
+          BUILD: ${{ needs.build.outputs.build }}
         shell: bash
         run: |
           set -euo pipefail
 
           TAG="builds"
-          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+
+          if [ -z "${ASSET_NAME:-}" ]; then
+            echo "The build job did not report an IPA asset name." >&2
+            exit 1
+          fi
+
+          ASSET_PATH="dist/$ASSET_NAME"
+          if [ ! -f "$ASSET_PATH" ]; then
+            echo "Expected artifact $ASSET_PATH is missing." >&2
+            ls -R dist || true
+            exit 1
+          fi
+
+          LOCAL_SIZE="$(stat -c%s "$ASSET_PATH")"
+          if [ "$LOCAL_SIZE" -le 0 ]; then
+            echo "Downloaded artifact $ASSET_PATH is empty." >&2
+            exit 1
+          fi
+          echo "Local artifact $ASSET_NAME is $LOCAL_SIZE bytes."
+
+          # Create the draft release only when it genuinely does not exist.
+          if gh release view "$TAG" --repo "$REPO" --json isDraft > release.json 2>/dev/null; then
+            echo "Found an existing release tagged $TAG."
+          else
+            echo "No release tagged $TAG exists; creating a private draft."
             gh release create "$TAG" \
               --draft \
               --title "VEYRA builds" \
               --notes "Private draft release containing the latest unsigned VEYRA CI build. The IPA requires signing before installation on a normal iPhone." \
-              --repo "$GITHUB_REPOSITORY"
+              --repo "$REPO"
+            gh release view "$TAG" --repo "$REPO" --json isDraft > release.json
           fi
 
-          gh release upload "$TAG" "$ASSET_NAME" --clobber --repo "$GITHUB_REPOSITORY"
+          IS_DRAFT="$(jq -r '.isDraft' release.json)"
+          if [ "$IS_DRAFT" != "true" ]; then
+            echo "Release $TAG is not a draft. Refusing to modify a published release." >&2
+            exit 1
+          fi
+          echo "Confirmed release $TAG is a draft."
 
+          # Upload first, verify second, and only then remove obsolete IPAs.
+          gh release upload "$TAG" "$ASSET_PATH" --clobber --repo "$REPO"
+
+          gh release view "$TAG" --repo "$REPO" --json assets > assets.json
+          REMOTE_SIZE="$(jq -r --arg name "$ASSET_NAME" '[.assets[] | select(.name == $name) | .size] | first // 0' assets.json)"
+          REMOTE_STATE="$(jq -r --arg name "$ASSET_NAME" '[.assets[] | select(.name == $name) | .state] | first // "missing"' assets.json)"
+
+          if [ "$REMOTE_SIZE" != "$LOCAL_SIZE" ]; then
+            echo "Upload verification failed: remote size $REMOTE_SIZE does not match local size $LOCAL_SIZE." >&2
+            exit 1
+          fi
+          echo "Verified uploaded asset $ASSET_NAME ($REMOTE_SIZE bytes, state $REMOTE_STATE)."
+
+          # Remove only superseded VEYRA IPA builds. Never touch other attachments.
+          FAILED=0
           while IFS= read -r asset; do
             [ -z "$asset" ] && continue
-            [ "$asset" = "$ASSET_NAME" ] && continue
-            echo "Removing obsolete draft-release asset: $asset"
-            gh release delete-asset "$TAG" "$asset" --yes --repo "$GITHUB_REPOSITORY" || \
-              echo "Could not delete obsolete asset $asset; continuing safely."
-          done < <(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+            if [ "$asset" = "$ASSET_NAME" ]; then
+              continue
+            fi
+            case "$asset" in
+              Veyra-*.ipa)
+                echo "Removing superseded IPA asset: $asset"
+                if ! gh release delete-asset "$TAG" "$asset" --yes --repo "$REPO"; then
+                  echo "Could not delete superseded asset $asset; continuing."
+                  FAILED=$((FAILED + 1))
+                fi
+                ;;
+              *)
+                echo "Preserving unrelated release asset: $asset"
+                ;;
+            esac
+          done < <(jq -r '.assets[].name' assets.json)
 
-          echo "Uploaded VEYRA $VERSION (build $BUILD) as $ASSET_NAME"
+          if [ "$FAILED" -gt 0 ]; then
+            echo "$FAILED obsolete asset deletion(s) failed. The current upload is still verified."
+          fi
+
+          echo "Published VEYRA $VERSION (build $BUILD) as $ASSET_NAME on the private draft release $TAG."
