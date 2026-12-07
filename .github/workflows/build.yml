@@ -2,6 +2,14 @@ name: Build IPA
 
 on:
   workflow_dispatch:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'Veyra/**'
+      - 'VeyraTests/**'
+      - 'Veyra.xcodeproj/**'
+      - '.github/workflows/build.yml'
 
 permissions:
   contents: write
@@ -74,6 +82,10 @@ jobs:
           echo "id=$DEVICE_ID" >> "$GITHUB_OUTPUT"
           echo "Using simulator $DEVICE_ID"
 
+      - name: Prepare build output directory
+        shell: bash
+        run: mkdir -p build
+
       - name: Run VeyraTests
         shell: bash
         run: |
@@ -142,6 +154,15 @@ jobs:
           echo "build=$BUILD" >> "$GITHUB_OUTPUT"
           echo "asset=$ASSET_NAME" >> "$GITHUB_OUTPUT"
 
+      - name: Upload IPA as workflow artifact
+        if: always() && steps.package.outputs.asset != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: veyra-ipa-${{ github.run_number }}
+          path: ${{ steps.package.outputs.asset }}
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Upload diagnostic logs on failure
         if: failure()
         uses: actions/upload-artifact@v4
@@ -155,6 +176,7 @@ jobs:
           retention-days: 7
 
       - name: Attach IPA to private draft release
+        if: github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
           ASSET_NAME: ${{ steps.package.outputs.asset }}
