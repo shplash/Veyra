@@ -31,6 +31,9 @@ jobs:
       contents: read
 
     env:
+      # One DerivedData root. Xcode keeps Debug-iphonesimulator and
+      # Release-iphoneos products in separate directories, so the test and
+      # Release builds cannot overwrite each other's output.
       DERIVED_DATA_PATH: build/DerivedData
       TEST_RESULT_BUNDLE: build/VeyraTests.xcresult
       TIMING_FILE: build/ci-stage-timings.tsv
@@ -64,8 +67,7 @@ jobs:
           sudo xcode-select -s "$XCODE_PATH/Contents/Developer"
           xcodebuild -version
 
-          elapsed=$(($(date +%s) - start))
-          printf 'Select Xcode\t%s\n' "$elapsed" >> "$TIMING_FILE"
+          printf 'Select Xcode\t%s\n' "$(($(date +%s) - start))" >> "$TIMING_FILE"
 
       - name: Resolve simulator
         id: simulator
@@ -74,6 +76,8 @@ jobs:
           set -euo pipefail
           start=$(date +%s)
 
+          # Query only available devices. Enumerating every installed runtime
+          # adds time without affecting the destination that is selected.
           DEVICE_ID="$(xcrun simctl list devices available -j | python3 -c '
           import json
           import sys
@@ -92,8 +96,7 @@ jobs:
           echo "id=$DEVICE_ID" >> "$GITHUB_OUTPUT"
           echo "Using simulator $DEVICE_ID"
 
-          elapsed=$(($(date +%s) - start))
-          printf 'Resolve simulator\t%s\n' "$elapsed" >> "$TIMING_FILE"
+          printf 'Resolve simulator\t%s\n' "$(($(date +%s) - start))" >> "$TIMING_FILE"
 
       - name: Run VeyraTests
         shell: bash
@@ -101,6 +104,8 @@ jobs:
           set -o pipefail
           start=$(date +%s)
 
+          # Three small test cases do not benefit from cloned simulators or
+          # multiple workers, and cloning dominates the runtime.
           xcodebuild \
             -project Veyra.xcodeproj \
             -scheme Veyra \
@@ -112,9 +117,10 @@ jobs:
             -maximum-parallel-testing-workers 1 \
             CODE_SIGNING_ALLOWED=NO \
             test 2>&1 | tee build/xcodebuild-test.log
+          STATUS=$?
 
-          elapsed=$(($(date +%s) - start))
-          printf 'Run VeyraTests\t%s\n' "$elapsed" >> "$TIMING_FILE"
+          printf 'Run VeyraTests\t%s\n' "$(($(date +%s) - start))" >> "$TIMING_FILE"
+          exit "$STATUS"
 
       - name: Build unsigned Release app
         shell: bash
@@ -132,9 +138,10 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
             build 2>&1 | tee build/xcodebuild-release.log
+          STATUS=$?
 
-          elapsed=$(($(date +%s) - start))
-          printf 'Build unsigned Release app\t%s\n' "$elapsed" >> "$TIMING_FILE"
+          printf 'Build unsigned Release app\t%s\n' "$(($(date +%s) - start))" >> "$TIMING_FILE"
+          exit "$STATUS"
 
       - name: Verify app metadata and package IPA
         id: package
@@ -176,8 +183,7 @@ jobs:
           echo "build=$BUILD" >> "$GITHUB_OUTPUT"
           echo "asset=$ASSET_NAME" >> "$GITHUB_OUTPUT"
 
-          elapsed=$(($(date +%s) - start))
-          printf 'Verify metadata and package IPA\t%s\n' "$elapsed" >> "$TIMING_FILE"
+          printf 'Verify metadata and package IPA\t%s\n' "$(($(date +%s) - start))" >> "$TIMING_FILE"
 
       - name: Upload IPA as workflow artifact
         if: always() && steps.package.outputs.asset != ''
@@ -205,6 +211,7 @@ jobs:
             echo "| Stage | Duration |"
             echo "|---|---:|"
             while IFS=$'\t' read -r stage seconds; do
+              [ -z "$stage" ] && continue
               printf '| %s | %ss |\n' "$stage" "$seconds"
             done < "$TIMING_FILE"
           } >> "$GITHUB_STEP_SUMMARY"
