@@ -2,7 +2,7 @@
 
 VEYRA is an independently engineered, premium native iPhone AI agent. It is intended to combine a clear consumer experience with provider-neutral AI infrastructure, auditable tool execution, project workspaces, controlled device integrations and user-managed memory.
 
-> **Status:** Phase 0 foundation verification is in progress. The repository contains the native SwiftUI application shell, SwiftData persistence models, architecture research, a phased engineering plan and CI workflows. It is not yet a production agent and does not claim unfinished capabilities.
+> **Status:** The Phase 0 hosted Xcode build, three XCTest cases, unsigned Release build and IPA packaging passed on 7 December 2026. Draft-release upload and workflow-run pruning remain pending until the workflows are merged to the default branch and run manually. VEYRA is not yet a production agent and does not claim unfinished capabilities.
 
 ## Principles
 
@@ -88,7 +88,7 @@ Change the simulator name to one installed locally.
 
 Workflow file: `.github/workflows/build.yml`
 
-It runs automatically on pull requests to `main` when app, test, project or workflow files change. The same workflow can be run manually:
+It runs automatically on pull requests to `main` when app, test, project or workflow files change. The same workflow can be run manually after it is available on the default branch:
 
 1. Open the repository's **Actions** tab.
 2. Select **Build IPA**.
@@ -108,7 +108,13 @@ The workflow:
 - On manual runs only, replaces the previous IPA on the private draft release tagged `builds` and removes obsolete IPA assets.
 - Uploads logs and the `.xcresult` bundle when a build fails.
 
-The unsigned IPA has the expected package structure but is not directly installable on a normal iPhone until it is signed appropriately.
+The first hosted verification completed successfully on 7 December 2026:
+
+- Run: [47807414778](https://github.com/shplash/Veyra/actions/runs/47807414778)
+- Job: [Build, test and package](https://github.com/shplash/Veyra/actions/runs/47807414778/job/146588818631)
+- Result: app compilation, all three XCTest cases, unsigned Release build, metadata validation, `Payload/Veyra.app` archive validation and workflow-artifact upload passed.
+
+The unsigned IPA has the expected package structure but is not directly installable on a normal iPhone until it is signed appropriately. Pull-request runs do not modify the draft release.
 
 ### Prune workflow runs
 

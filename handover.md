@@ -5,10 +5,11 @@
 - **Repository:** `https://github.com/shplash/Veyra`
 - **Default branch:** `main`
 - **Phase 0 branch:** `ci/phase-0-foundation`
+- **Pull request:** `https://github.com/shplash/Veyra/pull/1`
 - **Visibility at creation:** private
 - **Foundation date:** 7 December 2026
 - **Current milestone:** Phase 0, foundation verification and CI/CD
-- **Latest handover scope:** repository inspection, native project verification, GitHub Actions build/test and IPA workflow, prune workflow, documentation updates
+- **Latest handover scope:** verified native Xcode build and tests, GitHub Actions build/IPA workflow, prune workflow and accurate documentation
 
 VEYRA is not a finished AI agent. It currently provides real local project and conversation record creation/deletion, local task display infrastructure and appearance switching. It does not send model requests, run tools, execute shell commands or automate a browser. The UI says so explicitly.
 
@@ -18,7 +19,7 @@ Phase 0 work is isolated on `ci/phase-0-foundation` and does not introduce provi
 
 ### Repository inspection results
 
-The checked-in source establishes the following configuration:
+The checked-in source and successful hosted build establish the following configuration:
 
 - **Project:** `Veyra.xcodeproj`
 - **Application target:** `Veyra`
@@ -76,6 +77,27 @@ An unsigned IPA is not claimed to be directly installable on a normal iPhone. It
 - Continues safely if an individual API deletion fails.
 - Uses the repository-provided GitHub token with `actions: write` and `contents: read` permissions.
 
+## Hosted verification result
+
+The first real GitHub-hosted build completed successfully. This is an actual runner result, not YAML-only validation.
+
+| Item | Result |
+|---|---|
+| Workflow run | [47807414778](https://github.com/shplash/Veyra/actions/runs/47807414778) |
+| Build job | [146588818631](https://github.com/shplash/Veyra/actions/runs/47807414778/job/146588818631) |
+| Started | 7 December 2026 at 11:10:36 UTC |
+| Completed | 7 December 2026 at 11:17:29 UTC |
+| Conclusion | Success |
+| Verified source commit | `0815df95886385167c82925f22ef5c0fb9ae86c7` |
+| XCTest | All three current `VeyraModelTests` passed |
+| Simulator build | Passed |
+| Unsigned Release `iphoneos` build | Passed |
+| Bundle metadata check | Passed, including CI build-number verification |
+| IPA structure | Passed, including `Payload/Veyra.app` archive check |
+| Workflow artifact upload | Passed |
+
+Because this was a pull-request run, the draft-release step was intentionally skipped. The workflow artifact is available from the run page subject to its configured 14-day retention period.
+
 ## Work completed before Phase 0
 
 ### Repository and native foundation
@@ -92,33 +114,32 @@ An unsigned IPA is not claimed to be directly installable on a normal iPhone. It
 - Recorded clean independent implementation as ADR 0001.
 - Added architecture, design, security, licensing, sandbox feasibility, roadmap and phased engineering documentation.
 
-## Verification status
+## Phase 0 completion status
 
-### Confirmed from repository contents
+### Verified
 
-- The targets, scheme, build configurations, Swift version, deployment target, source membership and resource paths listed above.
-- The workflows reference `Veyra.xcodeproj`, scheme `Veyra`, product `Veyra.app` and `VeyraTests`.
-- XcodeGen is not used.
-- Workflow permissions, IPA package path, build-number override, draft-release asset replacement and prune safeguards are explicit in the YAML.
+- Source compiles on a GitHub-hosted macOS 15 runner with Xcode 16.
+- All three current XCTest cases pass on an available iPhone simulator.
+- The unsigned Release device build succeeds.
+- The built bundle version matches the GitHub Actions run number.
+- IPA archive validation confirms the expected `Payload/Veyra.app` structure.
+- The IPA is uploaded as a workflow artifact.
+- Pull request #1 is clean and the build check passes.
 
-### Pending a real hosted runner result
+### Still pending
 
-At the time of this commit, a GitHub Actions macOS run has not yet completed for this branch. The following remain **unverified** until the pull-request workflow returns real results:
-
-- Swift compilation.
-- Simulator startup and the three XCTest results.
-- Release `iphoneos` build.
-- IPA generation and `Payload/Veyra.app` archive check.
-- Draft-release upload, which must be verified by a manual workflow dispatch after the workflow exists on an eligible branch.
-- Prune deletion behaviour on disposable completed runs.
-
-Do not replace this section with success claims unless the run, logs and artifact have been inspected.
+- Merge pull request #1 after review.
+- Manually run **Build IPA** from the default branch so the private draft release path executes.
+- Confirm the draft release contains the expected current IPA and no obsolete IPA assets.
+- Manually run **Prune workflow runs** when at least three suitable runs exist.
+- Confirm the two newest runs are retained and only older completed runs are deleted.
+- Add an approved VEYRA release app icon.
 
 ## Running the workflows
 
 ### Automatic pull-request verification
 
-Opening a pull request from `ci/phase-0-foundation` into `main` triggers **Build IPA** because the branch changes the workflow and project verification surface. The pull-request run builds, tests and packages an IPA as a workflow artifact but does not modify the draft release.
+Opening or updating a relevant pull request into `main` triggers **Build IPA**. The pull-request run builds, tests and packages an IPA as a workflow artifact but does not modify the draft release.
 
 ### Manual build and draft release
 
@@ -141,23 +162,21 @@ After enough disposable workflow runs exist:
 
 ## Known Phase 0 limitations
 
-- A real macOS runner result is still required before Phase 0 can be marked complete.
 - VEYRA has no approved release app icon; the current asset catalogue contains only an accent colour.
 - The IPA is intentionally unsigned.
 - The bundle identifier and Apple Developer team remain product-owner decisions for signed distribution.
-- Manual release and prune dispatches should be run after merge because GitHub exposes manual workflows most reliably from the default branch.
+- Draft-release and prune behaviour still require post-merge manual runs.
 
 ## Next action
 
-1. Open a pull request from `ci/phase-0-foundation` to `main`.
-2. Inspect the automatic **Build IPA** run.
-3. If it fails, fix the actual Xcode or workflow error on the same branch and let CI rerun.
-4. Merge only after Xcode tests, Release build and IPA structure verification pass.
-5. Run **Build IPA** manually on `main` to create or replace the private draft-release asset.
-6. Verify the release asset before marking unsigned IPA delivery complete.
-7. Run **Prune workflow runs** only when disposable completed runs exist.
-8. Update this handover and `Docs/Product/feature-matrix.md` with exact run URLs and results.
-9. Do not begin provider or agent-engine implementation until Phase 0 exit gates pass.
+1. Review the latest successful check on pull request #1.
+2. Merge pull request #1 into `main` when approved.
+3. Run **Build IPA** manually on `main` to create or replace the private draft-release asset.
+4. Verify the release asset before marking unsigned IPA delivery complete.
+5. Run **Prune workflow runs** only when disposable completed runs exist.
+6. Record the manual run and release links in this handover and `Docs/Product/feature-matrix.md`.
+7. Begin Phase 1 with versioned persistence, repository contracts and Keychain credential storage.
+8. Do not begin provider or agent-engine implementation until the remaining Phase 0 operational checks pass.
 
 ## Repository map
 
