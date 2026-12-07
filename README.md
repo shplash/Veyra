@@ -2,7 +2,7 @@
 
 VEYRA is an independently engineered, premium native iPhone AI agent. It is intended to combine a clear consumer experience with provider-neutral AI infrastructure, auditable tool execution, project workspaces, controlled device integrations and user-managed memory.
 
-> **Status:** The Phase 0 hosted Xcode build, three XCTest cases, unsigned Release build and IPA packaging passed on 7 December 2026. The private draft-release upload and workflow-run pruning are implemented but have **not** yet been exercised by a real manual dispatch. VEYRA is not yet a production agent and does not claim unfinished capabilities.
+> **Status:** The Phase 0 hosted Xcode build, three XCTest cases, unsigned Release build and IPA packaging passed on 7 December 2026. The private draft-release upload and workflow-run pruning are implemented but have **not** yet been exercised by a real manual dispatch on `main`. VEYRA is not yet a production agent and does not claim unfinished capabilities.
 
 ## Principles
 
@@ -93,18 +93,18 @@ The workflow is split into two jobs with different privileges.
 | Job | Runner | Trigger | Permissions | Responsibility |
 |---|---|---|---|---|
 | `build` | `macos-15` | pull request and manual dispatch | `contents: read` | Inspect, test, build, package and verify the unsigned IPA, then upload it as a workflow artifact |
-| `release` | `ubuntu-latest` | manual dispatch only | `contents: write` | Download the verified artifact and update the private draft release |
+| `release` | `ubuntu-latest` | manual dispatch on `main` only | `contents: write` | Download the verified artifact and update the private draft release |
 
-The split exists for a specific reason: the `build` job compiles and executes pull-request controlled source, so it must never hold a write-capable `GITHUB_TOKEN`. The `release` job holds the only write permission, runs only for `workflow_dispatch`, and deliberately does **not** check out or execute repository source. The IPA crosses the boundary as a workflow artifact.
+The split exists for a specific reason: the `build` job compiles and executes pull-request controlled source, so it must never hold a write-capable `GITHUB_TOKEN`. The `release` job holds the only write permission, runs only for `workflow_dispatch` on `refs/heads/main`, and deliberately does **not** check out or execute repository source. The IPA crosses the boundary as a workflow artifact.
 
-The workflow runs automatically on pull requests to `main` when app, test, project or workflow files change. On those runs the `release` job is skipped entirely, so a pull request can never reach the privileged path.
+The workflow runs automatically on pull requests to `main` when app, test, project or workflow files change. On those runs the `release` job is skipped entirely, so a pull request can never reach the privileged path. A manual dispatch on a feature branch will also skip the `release` job; it can verify the build artifact but cannot mutate the private draft release.
 
-To run it manually after it is available on the default branch:
+To run it manually after it is available on the default branch and publish to the draft release:
 
 1. Open the repository's **Actions** tab.
 2. Select **Build IPA**.
 3. Select **Run workflow**.
-4. Choose the branch to verify.
+4. Choose `main`.
 5. Open the run to inspect Xcode and XCTest logs, the artifact and the release job.
 
 The `build` job:
@@ -121,6 +121,7 @@ The `build` job:
 
 The `release` job:
 
+- Runs only for manual dispatch on `main`.
 - Downloads the verified IPA artifact produced by the `build` job.
 - Confirms the artifact exists locally and is not empty.
 - Creates the draft release tagged `builds` only if no release with that tag exists.
@@ -136,7 +137,7 @@ The first hosted verification completed successfully on 7 December 2026:
 - Job: [Build, test and package](https://github.com/shplash/Veyra/actions/runs/47807414778/job/146588818631)
 - Result: app compilation, all three XCTest cases, unsigned Release build, metadata validation, `Payload/Veyra.app` archive validation and workflow-artifact upload passed.
 
-The unsigned IPA has the expected package structure but is not directly installable on a normal iPhone until it is signed appropriately. Draft-release behaviour has not yet been exercised by a real manual dispatch and must not be described as verified until it has.
+The unsigned IPA has the expected package structure but is not directly installable on a normal iPhone until it is signed appropriately. Draft-release behaviour has not yet been exercised by a real manual dispatch on `main` and must not be described as verified until it has.
 
 ### Prune workflow runs
 

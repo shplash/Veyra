@@ -11,7 +11,7 @@ on:
       - 'Veyra.xcodeproj/**'
       - '.github/workflows/build.yml'
 
-# Least privilege by default. Only the manual release job widens this.
+# Least privilege by default. Only the manual main-branch release job widens this.
 permissions:
   contents: read
 
@@ -192,8 +192,8 @@ jobs:
   release:
     name: Publish to private draft release
     needs: build
-    # Manual dispatch only. Pull-request events can never reach this job.
-    if: github.event_name == 'workflow_dispatch'
+    # Manual dispatch on main only. Pull requests and manually selected feature branches can never reach this job.
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
 

@@ -62,7 +62,7 @@ The test target contains three XCTest cases covering project timestamp updates, 
 - Uploads the IPA as the workflow artifact `veyra-ipa-<run number>`.
 - Uploads logs and the `.xcresult` bundle on failure.
 
-**Job `release`** (`ubuntu-latest`, `workflow_dispatch` only, `contents: write`):
+**Job `release`** (`ubuntu-latest`, `workflow_dispatch` on `refs/heads/main` only, `contents: write`):
 
 - Downloads the IPA artifact produced by `build`.
 - Does **not** check out or execute repository source.
@@ -76,9 +76,9 @@ The test target contains three XCTest cases covering project timestamp updates, 
 
 #### Why the jobs are split
 
-The `build` job compiles and executes pull-request controlled source. Giving that job a write-capable `GITHUB_TOKEN` would let a contributed change mutate releases or repository contents. The privileged work is therefore isolated in a job that only runs for `workflow_dispatch`, holds `contents: write`, and never runs repository code. The IPA crosses the trust boundary as an inert workflow artifact.
+The `build` job compiles and executes pull-request controlled source. Giving that job a write-capable `GITHUB_TOKEN` would let a contributed change mutate releases or repository contents. The privileged work is therefore isolated in a job that only runs for `workflow_dispatch` on `main`, holds `contents: write`, and never runs repository code. The IPA crosses the trust boundary as an inert workflow artifact.
 
-Pull-request events cannot reach the privileged path: the job-level `if: github.event_name == 'workflow_dispatch'` condition skips the entire `release` job on pull-request runs, while automatic build, test and packaging verification is preserved.
+Pull-request events cannot reach the privileged path: the job-level `if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'` condition skips the entire `release` job on pull-request runs and on manually selected feature branches, while automatic build, test and packaging verification is preserved.
 
 ### Prune workflow
 
@@ -128,7 +128,7 @@ Evidence:
 
 ### Not yet verified
 
-- **Private draft-release creation, upload and verification.** The `release` job only runs on `workflow_dispatch`, and no manual dispatch has exercised it. Do not describe draft-release behaviour as verified until one has.
+- **Private draft-release creation, upload and verification.** The `release` job only runs on `workflow_dispatch` for `refs/heads/main`, and no manual dispatch on `main` has exercised it. Do not describe draft-release behaviour as verified until one has.
 - **Draft-release asset cleanup.** The IPA-only filter and unrelated-asset preservation are implemented but unobserved. Attach a deliberately unrelated test asset to the draft release and confirm it survives a dispatch.
 - **Prune workflow execution.** No run has been performed. Run it with `dry_run` enabled first and read the preview before deleting anything.
 - **Device installation.** The IPA is unsigned. It has the correct package structure but requires signing before it will install on a normal iPhone.
