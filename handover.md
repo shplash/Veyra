@@ -7,7 +7,7 @@
 - **Visibility at creation:** private
 - **Foundation date:** 7 December 2026
 - **Current milestone:** Milestone 0, native foundation
-- **Latest handover scope:** independent repository, native SwiftUI shell, SwiftData models, unit-test target, architecture/licensing/security research and roadmap
+- **Latest handover scope:** independent repository, native SwiftUI shell, SwiftData models, unit-test target, architecture/licensing/security research, roadmap and phased engineering delivery plan
 
 VEYRA is not a finished AI agent. It currently provides real local project and conversation record creation/deletion, local task display infrastructure and appearance switching. It does not send model requests, run tools, execute shell commands or automate a browser. The UI says so explicitly.
 
@@ -48,6 +48,14 @@ VEYRA is not a finished AI agent. It currently provides real local project and c
 - Recorded clean independent implementation as ADR 0001.
 - Documented architecture, design rules, security model, sandbox options, roadmap and feature status.
 - Confirmed from OpenMinis' own documentation that its combined distribution is GPL-3.0 and its iOS sandbox uses a GPL iSH fork. No OpenMinis code or assets were imported.
+
+### Engineering delivery plan
+
+- Added `Docs/Product/phased-engineering-plan.md` as the detailed engineering plan.
+- Split delivery into 11 phases, from foundation verification and CI/CD through release hardening.
+- Defined release checkpoints, dependencies, estimates, test gates, principal risks and owner decisions.
+- Set completion of Phase 3 as the first meaningful product milestone: **Foundational Agent Alpha**.
+- Updated `Docs/Product/roadmap.md` to link the detailed plan and map phases to releases.
 
 ## Important technical decisions
 
@@ -121,48 +129,51 @@ Because the project file was authored without running Xcode, inspect these first
 
 Fix build issues in a focused `fix:` commit and update the feature matrix from “unverified” only after a successful run.
 
+## Phased delivery reference
+
+Use `Docs/Product/phased-engineering-plan.md` as the canonical implementation sequence. The immediate critical path is:
+
+**Build verification → CI/CD → versioned persistence → Keychain → provider contracts → first provider → streaming chat → agent state machine → tools → permission evaluation → persistent task activity**
+
+The concise product roadmap remains at `Docs/Product/roadmap.md`. If the roadmap and detailed engineering plan differ on execution order, use the detailed plan and reconcile the roadmap in the same pull request.
+
 ## Next recommended implementation slice
 
-Build secure, cancellable streaming chat before adding more dashboards.
+Complete Phase 0 from `Docs/Product/phased-engineering-plan.md`: verify the existing project and establish CI/CD before starting provider work.
 
-### Step 1: Persistence hardening
+### Step 1: Verify the foundation
 
-- Introduce a versioned SwiftData schema.
-- Add repository protocols and an ephemeral test container.
-- Define deletion rules for messages and linked attachment files.
+- Build `Veyra.xcodeproj` on a Mac with a current Swift 6-capable Xcode release.
+- Run `VeyraTests`.
+- Fix compile, test-host, asset and simulator issues in a focused branch.
+- Record the Xcode version, simulator and results in this file.
 
-### Step 2: Credential storage
+### Step 2: Add the build workflow
 
-- Implement a small Keychain actor.
-- Use `kSecAttrAccessibleWhenUnlockedThisDeviceOnly` by default.
-- Add create/read/update/delete and migration tests.
-- Never expose values through `description`, logs or diagnostics.
+- Adapt the existing iPaid build workflow to the actual VEYRA target and scheme.
+- Use the `macos-15` runner and manual dispatch.
+- Run Swift tests, create a Release device build and package `Payload/Veyra.app` as an unsigned IPA.
+- Verify version and build values.
+- Replace the IPA asset on a private draft release.
 
-### Step 3: Provider-neutral contracts
+### Step 3: Add the prune workflow
 
-Create VEYRA-owned types for:
+- Retain the two newest workflow runs.
+- Delete only older completed runs.
+- Skip running or incomplete work.
+- Log retained, skipped and deleted runs.
+- Handle individual API failures safely.
 
-- messages and multimodal content;
-- model capabilities with unknown values represented explicitly;
-- streamed text, tool-call, usage and completion events;
-- provider errors and retryability;
-- connection tests and model catalogues.
+### Step 4: Verify real CI results
 
-### Step 4: First provider
+- Trigger the build workflow manually.
+- Inspect the IPA structure and release asset.
+- Do not claim installation or build success until the corresponding result has been observed.
+- Update the feature matrix, roadmap and this handover with exact results.
 
-Implement one configurable OpenAI-compatible endpoint using URLSession and an SSE parser. Start with mocked fixtures. Verify:
+### Step 5: Begin secure AI infrastructure
 
-- malformed data;
-- partial UTF-8 boundaries;
-- cancellation;
-- 401/403 handling;
-- 429 retry metadata;
-- timeout;
-- stream completion without a fabricated success.
-
-### Step 5: Chat UI
-
-Only then add the message composer, real streaming rows, stop control, retry and connection state. The existing conversation detail empty state must remain until this path works end to end.
+Only after Phase 0 passes, begin versioned SwiftData persistence, Keychain credential storage, provider-neutral contracts and the first configurable OpenAI-compatible adapter.
 
 ## Decisions required from the owner
 
@@ -178,18 +189,20 @@ Only then add the message composer, real streaming rows, stop control, retry and
 ## Repository map
 
 ```text
-Veyra/App/                         App entry and app-level navigation types
-Veyra/DesignSystem/                Foundation visual tokens and appearance
-Veyra/Features/                    Home, Chat, Projects, Activity, Settings
-Veyra/Persistence/Models/          Current SwiftData models
-Veyra/Resources/                   Asset catalogue and privacy manifest
-VeyraTests/                        XCTest foundation tests
-Docs/Architecture/                 System and feasibility research
-Docs/Decisions/                    Accepted architecture decisions
-Docs/Design/                       Native interface rules
-Docs/Licensing/                    Licensing strategy
-Docs/Product/                      Roadmap and implementation matrix
-Docs/Security/                     Threat and permissions model
+Veyra/App/                                      App entry and app-level navigation types
+Veyra/DesignSystem/                             Foundation visual tokens and appearance
+Veyra/Features/                                 Home, Chat, Projects, Activity, Settings
+Veyra/Persistence/Models/                       Current SwiftData models
+Veyra/Resources/                                Asset catalogue and privacy manifest
+VeyraTests/                                     XCTest foundation tests
+Docs/Architecture/                              System and feasibility research
+Docs/Decisions/                                 Accepted architecture decisions
+Docs/Design/                                    Native interface rules
+Docs/Licensing/                                 Licensing strategy
+Docs/Product/roadmap.md                         Concise product roadmap
+Docs/Product/phased-engineering-plan.md         Detailed delivery phases and gates
+Docs/Product/feature-matrix.md                  Implementation truth and test status
+Docs/Security/                                  Threat and permissions model
 ```
 
 ## Ongoing maintenance rules
@@ -198,6 +211,7 @@ Docs/Security/                     Threat and permissions model
 - Push focused commits at meaningful checkpoints.
 - Update `Docs/Product/feature-matrix.md` whenever capability status changes.
 - Update this handover after each milestone or material architecture decision.
+- Keep the roadmap and phased engineering plan consistent.
 - Add an ADR before adding a runtime, major dependency, cloud sync or new entitlement.
 - Never commit API keys, OAuth client secrets, signing certificates, provisioning profiles or private user fixtures.
 - Do not mark a feature complete until real behaviour and tests support that claim.

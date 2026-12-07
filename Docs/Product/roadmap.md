@@ -6,6 +6,24 @@ Build VEYRA through testable vertical slices. Each milestone must leave the main
 
 Dates are intentionally absent until team capacity and product licensing are confirmed.
 
+## Detailed engineering plan
+
+The canonical delivery sequence, estimates, dependencies, phase gates, test requirements, risks and first ten working days are documented in [`Docs/Product/phased-engineering-plan.md`](phased-engineering-plan.md).
+
+The detailed plan establishes these release checkpoints:
+
+| Release checkpoint | Detailed phases | Outcome |
+|---|---:|---|
+| Engineering baseline | 0–1 | Reproducible build, CI, versioned persistence and secure credentials |
+| Foundational Agent Alpha | 2–3 | Real streamed chat and bounded tool-using agent execution |
+| Private Product Alpha | 4–5 | Provider breadth, project workspaces and inspectable memory |
+| Extensibility Beta | 6–7 | Browser, skills, MCP and controlled advanced orchestration |
+| Execution Preview | 8 | Approved local or remote command environment |
+| Native Capability Beta | 9 | Selected Apple integrations, voice and automation |
+| Release candidate | 10 | Backup, migration, accessibility, security and release quality |
+
+The milestone list below remains the concise product view. If sequence or scope differs, the detailed phased plan is authoritative for engineering delivery.
+
 ## Milestone 0: Foundation
 
 **Outcome:** an independent, native iPhone repository with durable local records and clear architecture boundaries.
