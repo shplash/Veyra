@@ -7,11 +7,7 @@ struct VeyraApp: App {
 
     init() {
         do {
-            modelContainer = try ModelContainer(
-                for: VeyraProject.self,
-                Conversation.self,
-                AgentTask.self
-            )
+            modelContainer = try VeyraPersistence.makeContainer()
         } catch {
             fatalError("Unable to initialise VEYRA persistence: \(error.localizedDescription)")
         }
