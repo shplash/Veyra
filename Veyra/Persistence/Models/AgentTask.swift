@@ -20,12 +20,13 @@ enum AgentTaskStatus: String, CaseIterable, Codable, Sendable {
     }
 }
 
-typealias AgentTask = VeyraSchemaV2.AgentTask
-typealias Message = VeyraSchemaV2.Message
-typealias Attachment = VeyraSchemaV2.Attachment
-typealias ProviderAccount = VeyraSchemaV2.ProviderAccount
-typealias ModelSelection = VeyraSchemaV2.ModelSelection
-typealias AgentRun = VeyraSchemaV2.AgentRun
-typealias AgentEvent = VeyraSchemaV2.AgentEvent
-typealias ToolInvocation = VeyraSchemaV2.ToolInvocation
-typealias ApprovalRecord = VeyraSchemaV2.ApprovalRecord
+typealias AgentTask = VeyraSchemaV3.AgentTask
+typealias Message = VeyraSchemaV3.Message
+typealias Attachment = VeyraSchemaV3.Attachment
+typealias ProviderAccount = VeyraSchemaV3.ProviderAccount
+typealias ModelSelection = VeyraSchemaV3.ModelSelection
+typealias AgentRun = VeyraSchemaV3.AgentRun
+typealias AgentEvent = VeyraSchemaV3.AgentEvent
+typealias ToolInvocation = VeyraSchemaV3.ToolInvocation
+typealias ApprovalRecord = VeyraSchemaV3.ApprovalRecord
+typealias CredentialCleanup = VeyraSchemaV3.CredentialCleanup

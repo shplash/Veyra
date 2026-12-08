@@ -1,3 +1,3 @@
 import Foundation
 
-typealias Conversation = VeyraSchemaV2.Conversation
+typealias Conversation = VeyraSchemaV3.Conversation

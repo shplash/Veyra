@@ -1,16 +1,30 @@
 # VEYRA Handover
 
-## Current handover — Phase 1 recovery, 8 December 2026
+## Current handover — Phase 1 credential lifecycle closure, 8 December 2026
 
 - **Repository:** `https://github.com/shplash/Veyra` (private); default branch `main`.
 - **Working branch:** `feat/phase-1-foundation`.
 - **Pull request:** [#3](https://github.com/shplash/Veyra/pull/3), open and unmerged. PR #2 was merged on 7 December; Phase 0 is historical, not the current work branch.
-- **Current branch checkpoint:** `7630121200c2b9c949a63ac1253580d81789ee61` (documentation-only commit after the tested source checkpoint).
-- **Last tested source checkpoint:** `b8ecad03cd4d0eebff122d52ae6679bdc753dc53`.
+- **Lifecycle source:** working-tree implementation after baseline `1a174108a276f84988c53781117791b02d01f9d6`; commit and hosted validation pending.
+- **Historical tested source:** `b8ecad03cd4d0eebff122d52ae6679bdc753dc53` (95/0/0); latest baseline-tree CI `48056827884` also passed. Neither validates the new lifecycle source.
 - **Milestone:** Phase 1 persistence, credential security and provider-neutral contracts. Phase 2 has not started.
 - **Recovery:** fixed Swift 6 schema metadata isolation, rebuilt historical UUID-only project relationships during migration, hardened local storage and validated imported provider configuration/diagnostics.
 
-VEYRA is not a finished AI agent. It has real local project/conversation operations and appearance settings; existing screens still use SwiftData directly. The repository, Keychain and attachment actors and provider contracts are foundations, not wired provider-management/chat/execution features. There are no provider adapters, live model requests, streaming chat, agent loop, tools, permission evaluator or browser/MCP/runtime execution.
+VEYRA is not a finished AI agent. Local project/conversation views still use SwiftData directly. Settings now includes the scoped credential-management implementation described below; provider contracts remain foundations, not live provider/chat/execution features. There are no provider adapters, live model requests, streaming chat, agent loop, tools, permission evaluator or browser/MCP/runtime execution.
+
+## Credential lifecycle task state
+
+Implementation covers secure add, replace/restore, remove-credential and confirmed account deletion; only non-secret metadata/status enters account summaries. The app shares one coordinator, Keychain actor and presentation model. Submitted/cancelled secure input is cleared; errors never echo untrusted diagnostics.
+
+Frozen V1/V2 migrate through additive V3 (nullable credential reference plus durable non-secret cleanup outbox). Persist intent before a new Keychain write; atomically commit account reference and old-secret cleanup. Failure before commit preserves the old credential. Recovery at startup, list load, before/after operations and explicit retry handles missing items idempotently, retains locked/unavailable jobs and checks live references. A coordinator gate prevents overlapping mutations/recovery across suspension points. Failed submission cleanup is visible independently of the operation error.
+
+Current-source tests/build are pending. Authored tests cover outbox/write/save/deletion failure ordering, actual disk reopen, shared-reference protection, replacement after removal, operation overlap, presentation redaction and failed-submission retry. No rendered UI or physical-device security proof is claimed.
+
+Audit A is addressed for provider credentials only; B attachment TOCTOU is deferred; C stale attachment snapshots is contained (all eight callers are tests, production pruning disabled); D legacy UUID/relationship ownership and E release clobber/broad cleanup are deferred; F independent Keychain owners remain unsupported, contained by one app owner. Original deferred scenarios remain possible; no new attachment/release/ownership exposure is introduced. Exact residuals and prerequisite milestones are in `Docs/Security/security-model.md` under Outstanding closure-audit findings. Attachment-byte deletion is not coordinated.
+
+Next: finish targeted review, bounded secret scan, commit/push only this branch, inspect actual hosted tests and unsigned Release IPA, record exact evidence and leave PR #3 unmerged. No paid/provider call, new dependency, README/workflow edit, release/prune or Phase 2 work is authorised.
+
+The foundation evidence below is historical and remains scope-limited; earlier API-only/UI-absent statements describe that baseline, not the new unverified lifecycle.
 
 ## Historical Phase 0 implementation
 

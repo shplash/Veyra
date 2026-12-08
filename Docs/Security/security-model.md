@@ -6,7 +6,7 @@ VEYRA handles high-value inputs: model credentials, personal conversations, proj
 
 ## Current implementation boundary
 
-Phase 1 implements versioned SwiftData records and repositories, a Security-backed Keychain actor, a UUID-addressed attachment-file actor and validated provider-neutral value contracts. The UI still uses SwiftData directly. There is no provider transport, adapter, model call, tool execution, browser automation, MCP client, skill execution or permission evaluator. The Restricted and External actions Settings labels are static, not an active policy engine.
+Phase 1 implements versioned SwiftData records and repositories, a Security-backed Keychain actor, a UUID-addressed attachment-file actor, a durable credential-cleanup journal and validated provider-neutral value contracts. Settings now provides a minimal provider-account credential lifecycle through a coordinator; provider transport, adapter, model call, tool execution, browser automation, MCP client, skill execution and permission evaluator remain absent. The Restricted and External actions Settings labels are static, not an active policy engine.
 
 Run `48019206298` at `37d132f4911d7699d03d70b6779d1ab3c7de9b4d` executed 89 tests: 88 passed, with two simulator file-protection metadata assertion failures in one attachment test. Real Keychain CRUD and accessibility-attribute tests passed on the ad-hoc-signed simulator. Status mapping is separately tested; it is not evidence of locked-device or missing-entitlement behaviour being induced on hardware. No physical-device locked-state, data-protection or backup-exclusion proof is recorded.
 
@@ -77,11 +77,31 @@ An approval contains the canonical tool identifier, validated arguments hash, af
 
 Simulator tests exercised real CRUD, duplicate/missing-item behaviour, replacement, service isolation and stored accessibility attributes. Pure status-mapping tests cover unavailable, interaction-not-allowed and missing-entitlement mappings without reproducing those operating-system conditions. Neither kind proves physical-device locked access, hardware protection or backup behaviour.
 
-### Integration still required
+### Credential lifecycle coordination
 
-The UI has no provider credential entry, replacement, revocation or deletion flow. Deleting a provider-account row only cascades its model selections; it does not delete its Keychain item. Replacing the stored reference does not remove the previous item. A future use-case layer must coordinate Keychain changes with database saves and recover partial failures without reporting false success.
+`ProviderCredentialCoordinator` is the single user-facing owner for provider-account credential mutations. It uses a durable `CredentialCleanup` outbox in SwiftData and the existing Keychain actor. The ordering is:
+
+1. Persist a cleanup record for the newly generated reference.
+2. Write the new secret to Keychain.
+3. Persist the new account reference and, for replacement/removal/deletion, the old-reference cleanup record in one metadata save.
+4. Retry cleanup of no-longer-referenced items. A missing Keychain item is treated as already deleted; locked, unavailable and other failures retain the outbox record.
+
+This ordering preserves the old working credential if the new write or metadata save fails. An app termination before the account commit leaves a journaled new-secret orphan; termination after commit leaves journaled old-secret cleanup. Recovery runs at app startup, account-list load, before/after mutations and explicit retry. Only one mutation/recovery can run across suspension points on the shared coordinator. Removing a credential leaves the account row with a nil reference and permits a later replacement; deleting an account removes its metadata and journals its old credential. The UI never displays references or stored secrets, clears submitted/cancelled input, and reports pending cleanup independently of successful metadata mutation and failed submissions.
+
+V1 and V2 remain frozen. The additive V3 schema relaxes the account reference to optional and adds the non-secret cleanup outbox; V2-to-V3 uses lightweight migration. The journal records deletion work, not a second authoritative account-ownership field. Migration and restart tests require fresh hosted execution for this source; historical 95-test evidence does not validate the new lifecycle.
 
 Only provider/integration adapters should resolve credentials once implemented. Secrets must never enter prompts, tool outputs, shell environments, analytics, exports or diagnostics. Fixed error messages are not a universal redactor: arbitrary display names, URLs, message bodies and future event summaries still require careful handling. Biometric confirmation may later protect selected high-value accounts, but it does not replace tool permission policy.
+
+Attachment-file deletion is intentionally outside this coordinator. Database cascades still do not delete attachment bytes; attachment path TOCTOU and stale orphan-retention risks remain deferred. The coordinator also does not provide provider authentication or remote validation.
+
+## Outstanding closure-audit findings
+
+- **A — Provider cross-store deletion: fixed in implementation, execution pending.** The durable outbox coordinates provider reference changes/account deletion with retryable Keychain cleanup. Failures can leave a pending item until recovery; no cross-store atomic transaction or secure erasure is claimed. Persisted intent and the coordinator gate bound new exposure. Attachment-byte deletion remains uncoordinated and must be designed before attachment-bearing deletion is exposed.
+- **B — Attachment TOCTOU: deferred, not resolved.** Concurrent replacement between path validation and I/O remains possible. This task adds no attachment writers/import paths and does not rewrite that subsystem. Private app-storage-only use remains mandatory. Descriptor-anchored containment and adversarial tests must precede concurrent/hostile writers, imports or externally controlled paths (project workspace/import milestone).
+- **C — Stale orphan snapshots: contained; implementation deferred.** Every `removeOrphans(retaining:)` invocation was inspected: eight test callers, no production caller. Automatic pruning stays disabled; no pruning route was added. A future stale/partial retained set could still delete needed files. Globally complete metadata and coordination with in-flight writes are required before production pruning.
+- **D — Legacy ownership duplication: deferred, not resolved.** Legacy UUID ownership fields and SwiftData relationships can disagree; relationship-first fallback does not establish one authority. No project reassignment or relationship mutation is introduced. Credentials have one optional account reference; journal jobs are deletion work, not duplicated ownership. Choose/migrate to one authoritative project-ownership representation before reassignment/workspace editing.
+- **E — Release replacement: deferred, not resolved.** `gh release upload --clobber` can remove the old asset before replacement succeeds; broad `Veyra-*.ipa` cleanup can match unrelated assets. No workflow changes, release execution or new release exposure were introduced. Both failure scenarios remain possible. Failure-atomic replacement and asset-preservation/failure tests are required before claiming automated release cleanup safe or relying on replacement for distribution.
+- **F — Keychain cross-instance race: contained in app composition; primitive limitation deferred.** The app shares one Keychain actor, one coordinator and one presentation model; navigation creates no owners. Overlapping coordinator mutation/recovery is rejected. Independent same-namespace owners are unsupported; low-level update-then-create `replace` can still race if future code adds them. New lifecycle operations create fresh UUID references rather than using that fallback. Locked/unavailable errors never mean missing. A shared-owner guarantee or duplicate-safe fallback plus independent-owner regression must precede extensions, multi-owner/background adapters or such reuse. Current overlap tests concern one coordinator, not independent owners.
 
 ## Provider input and diagnostic contracts
 

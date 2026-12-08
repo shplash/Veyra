@@ -33,6 +33,14 @@ final class KeychainCredentialStoreTests: XCTestCase {
         XCTAssertEqual(loaded, syntheticSecret)
     }
 
+    func testStatusDistinguishesConfiguredAndMissing() async throws {
+        let initial = try await store.status(reference: reference)
+        XCTAssertEqual(initial, .missing)
+        try await store.create(secret: syntheticSecret, for: reference)
+        let configured = try await store.status(reference: reference)
+        XCTAssertEqual(configured, .configured)
+    }
+
     func testCreatingDuplicateReferenceThrowsDuplicateItem() async throws {
         try await store.create(secret: syntheticSecret, for: reference)
 

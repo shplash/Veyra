@@ -15,10 +15,11 @@ struct SettingsView: View {
                 }
 
                 Section("AI providers") {
-                    LabeledContent("Configured accounts", value: "0")
-                    Text("Provider authentication and model discovery are not included in the foundation milestone.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+                    NavigationLink {
+                        ProviderAccountsView()
+                    } label: {
+                        Label("Provider accounts", systemImage: "key.horizontal")
+                    }
                 }
 
                 Section("Security") {

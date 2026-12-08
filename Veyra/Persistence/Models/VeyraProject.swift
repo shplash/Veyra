@@ -1,3 +1,3 @@
 import Foundation
 
-typealias VeyraProject = VeyraSchemaV2.VeyraProject
+typealias VeyraProject = VeyraSchemaV3.VeyraProject

@@ -212,13 +212,193 @@ final class PersistenceTests: XCTestCase {
     func testSchemaDeclaresAllPhaseOneModels() {
         XCTAssertEqual(VeyraSchemaV1.models.count, 3)
         XCTAssertEqual(VeyraSchemaV2.models.count, 11)
+        XCTAssertEqual(VeyraSchemaV3.models.count, 12)
     }
 
-    func testMigrationPlanAdvancesFromVersionOneToTwo() {
+    func testMigrationPlanAdvancesFromVersionOneThroughThree() {
         let versions = VeyraMigrationPlan.schemas.map { $0.versionIdentifier }
 
-        XCTAssertEqual(versions, [Schema.Version(1, 0, 0), Schema.Version(2, 0, 0)])
-        XCTAssertEqual(VeyraMigrationPlan.stages.count, 1)
+        XCTAssertEqual(versions, [Schema.Version(1, 0, 0), Schema.Version(2, 0, 0), Schema.Version(3, 0, 0)])
+        XCTAssertEqual(VeyraMigrationPlan.stages.count, 2)
+    }
+
+    private struct CredentialMigrationFixture {
+        let accountIDs = [UUID(), UUID()]
+        let selectionIDs = [UUID(), UUID(), UUID()]
+        let projectID = UUID()
+        let conversationID = UUID()
+        let uncredentialedAccountID = UUID()
+        let cleanupID = UUID()
+        let references = [CredentialReference.generated().rawValue, "legacy-opaque-reference"]
+        let cleanupReference = CredentialReference.generated().rawValue
+        let createdAt = Date(timeIntervalSince1970: 1_700_000_000)
+        let updatedAt = Date(timeIntervalSince1970: 1_700_000_500)
+    }
+
+    private func createVersionTwoCredentialStore(at url: URL, fixture: CredentialMigrationFixture) throws {
+        try autoreleasepool {
+            let schema = Schema(versionedSchema: VeyraSchemaV2.self)
+            let container = try ModelContainer(
+                for: schema, configurations: [ModelConfiguration(schema: schema, url: url)]
+            )
+            let context = ModelContext(container)
+            let project = VeyraSchemaV2.VeyraProject(
+                id: fixture.projectID, name: "Migration project", projectDescription: "Retained description",
+                createdAt: fixture.createdAt, updatedAt: fixture.updatedAt
+            )
+            let conversation = VeyraSchemaV2.Conversation(
+                id: fixture.conversationID, title: "Migration thread", project: project,
+                createdAt: fixture.createdAt, updatedAt: fixture.updatedAt
+            )
+            context.insert(project)
+            context.insert(conversation)
+            var accounts: [VeyraSchemaV2.ProviderAccount] = []
+            for index in fixture.accountIDs.indices {
+                let account = VeyraSchemaV2.ProviderAccount(
+                    id: fixture.accountIDs[index], providerIdentifier: "custom", displayName: "Account \(index)",
+                    baseURLString: index == 0 ? "https://api.example.com/v1" : nil,
+                    credentialReference: fixture.references[index],
+                    createdAt: fixture.createdAt.addingTimeInterval(Double(index)),
+                    updatedAt: fixture.updatedAt.addingTimeInterval(Double(index))
+                )
+                context.insert(account)
+                accounts.append(account)
+            }
+            for (index, scope) in ModelSelectionScope.allCases.enumerated() {
+                context.insert(VeyraSchemaV2.ModelSelection(
+                    id: fixture.selectionIDs[index], modelIdentifier: "model-\(index)", scope: scope,
+                    isDefault: index != 1, isFavourite: index != 0,
+                    selectedAt: fixture.createdAt.addingTimeInterval(Double(index + 60)),
+                    account: accounts[index % accounts.count],
+                    project: scope == .project ? project : nil,
+                    conversation: scope == .conversation ? conversation : nil
+                ))
+            }
+            try context.save()
+        }
+    }
+
+    func testVersionTwoCredentialStoreMigratesAndReopensWithValuesAndSelectionsIntact() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let url = directory.appendingPathComponent("version-two.store")
+        let fixture = CredentialMigrationFixture()
+        try createVersionTwoCredentialStore(at: url, fixture: fixture)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
+
+        for reopen in 0...1 {
+            try autoreleasepool {
+                let container = try VeyraPersistence.makeContainer(storeURL: url)
+                try assertMigratedCredentialValues(in: container, fixture: fixture, accountCount: 2 + reopen)
+                let context = ModelContext(container)
+                let repository = SwiftDataRepository(container: container)
+                if reopen == 0 {
+                    XCTAssertTrue(try repository.pendingCredentialCleanups().isEmpty)
+                    context.insert(ProviderAccount(
+                        id: fixture.uncredentialedAccountID, providerIdentifier: "custom", displayName: "Without credential",
+                        credentialReference: nil, createdAt: fixture.createdAt, updatedAt: fixture.updatedAt
+                    ))
+                    context.insert(VeyraSchemaV3.CredentialCleanup(
+                        id: fixture.cleanupID, credentialReference: fixture.cleanupReference, createdAt: fixture.createdAt
+                    ))
+                    try context.save()
+                } else {
+                    let account = try XCTUnwrap(repository.providerAccount(id: fixture.uncredentialedAccountID))
+                    XCTAssertEqual(account.providerIdentifier, "custom")
+                    XCTAssertEqual(account.displayName, "Without credential")
+                    XCTAssertNil(account.baseURL)
+                    XCTAssertNil(account.credentialReference)
+                    XCTAssertEqual(account.createdAt, fixture.createdAt)
+                    XCTAssertEqual(account.updatedAt, fixture.updatedAt)
+                    XCTAssertEqual(try repository.pendingCredentialCleanups(), [PendingCredentialCleanup(
+                        id: fixture.cleanupID, credentialReference: fixture.cleanupReference, createdAt: fixture.createdAt
+                    )])
+                }
+            }
+        }
+    }
+
+    private func assertMigratedCredentialValues(
+        in container: ModelContainer, fixture: CredentialMigrationFixture, accountCount: Int
+    ) throws {
+        let context = ModelContext(container)
+        let accounts = try context.fetch(FetchDescriptor<ProviderAccount>())
+        XCTAssertEqual(accounts.count, accountCount)
+        for index in fixture.accountIDs.indices {
+            let account = try XCTUnwrap(accounts.first { $0.id == fixture.accountIDs[index] })
+            XCTAssertEqual(account.providerIdentifier, "custom")
+            XCTAssertEqual(account.displayName, "Account \(index)")
+            XCTAssertEqual(account.baseURLString, index == 0 ? "https://api.example.com/v1" : nil)
+            XCTAssertEqual(account.credentialReference, Optional(fixture.references[index]))
+            XCTAssertEqual(account.createdAt, fixture.createdAt.addingTimeInterval(Double(index)))
+            XCTAssertEqual(account.updatedAt, fixture.updatedAt.addingTimeInterval(Double(index)))
+            let expectedSelections = fixture.selectionIDs.enumerated().compactMap { offset, id in
+                offset % fixture.accountIDs.count == index ? id : nil
+            }
+            XCTAssertEqual(Set(account.modelSelections.map(\.id)), Set(expectedSelections))
+        }
+        let selections = try context.fetch(FetchDescriptor<ModelSelection>())
+        XCTAssertEqual(Set(selections.map(\.id)), Set(fixture.selectionIDs))
+        for (index, scope) in ModelSelectionScope.allCases.enumerated() {
+            let selection = try XCTUnwrap(selections.first { $0.id == fixture.selectionIDs[index] })
+            XCTAssertEqual(selection.modelIdentifier, "model-\(index)")
+            XCTAssertEqual(selection.scopeRawValue, scope.rawValue)
+            XCTAssertEqual(selection.isDefault, index != 1)
+            XCTAssertEqual(selection.isFavourite, index != 0)
+            XCTAssertEqual(selection.selectedAt, fixture.createdAt.addingTimeInterval(Double(index + 60)))
+            XCTAssertEqual(selection.account?.id, fixture.accountIDs[index % fixture.accountIDs.count])
+            XCTAssertEqual(selection.project?.id, scope == .project ? fixture.projectID : nil)
+            XCTAssertEqual(selection.conversation?.id, scope == .conversation ? fixture.conversationID : nil)
+        }
+        let projects = try context.fetch(FetchDescriptor<VeyraProject>())
+        XCTAssertEqual(projects.count, 1)
+        let project = try XCTUnwrap(projects.first)
+        XCTAssertEqual(project.id, fixture.projectID)
+        XCTAssertEqual(project.name, "Migration project")
+        XCTAssertEqual(project.projectDescription, "Retained description")
+        XCTAssertEqual(project.createdAt, fixture.createdAt)
+        XCTAssertEqual(project.updatedAt, fixture.updatedAt)
+        XCTAssertEqual(project.conversations.map(\.id), [fixture.conversationID])
+        XCTAssertEqual(project.modelSelections.map(\.id), [fixture.selectionIDs[1]])
+        let conversations = try context.fetch(FetchDescriptor<Conversation>())
+        XCTAssertEqual(conversations.count, 1)
+        let conversation = try XCTUnwrap(conversations.first)
+        XCTAssertEqual(conversation.id, fixture.conversationID)
+        XCTAssertEqual(conversation.title, "Migration thread")
+        XCTAssertEqual(conversation.projectID, fixture.projectID)
+        XCTAssertEqual(conversation.project?.id, fixture.projectID)
+        XCTAssertEqual(conversation.createdAt, fixture.createdAt)
+        XCTAssertEqual(conversation.updatedAt, fixture.updatedAt)
+        XCTAssertEqual(conversation.modelSelections.map(\.id), [fixture.selectionIDs[2]])
+    }
+
+    func testPendingCredentialCleanupPersistsAcrossRepositoryAndStoreReopen() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let url = directory.appendingPathComponent("pending-cleanup.store")
+        let reference = CredentialReference.generated().rawValue
+        let createdAt = Date(timeIntervalSince1970: 1_700_000_000)
+        let pending = try autoreleasepool {
+            let container = try VeyraPersistence.makeContainer(storeURL: url)
+            let repository = SwiftDataRepository(container: container, now: { createdAt })
+            let pending = try repository.enqueueCredentialCleanup(reference: reference)
+            XCTAssertEqual(pending.credentialReference, reference)
+            XCTAssertEqual(pending.createdAt, createdAt)
+            XCTAssertEqual(try SwiftDataRepository(container: container).pendingCredentialCleanups(), [pending])
+            return pending
+        }
+        try autoreleasepool {
+            let container = try VeyraPersistence.makeContainer(storeURL: url)
+            let repository = SwiftDataRepository(container: container)
+            XCTAssertEqual(try repository.pendingCredentialCleanups(), [pending])
+            XCTAssertEqual(try repository.enqueueCredentialCleanup(reference: reference), pending)
+            XCTAssertEqual(try SwiftDataRepository(container: container).pendingCredentialCleanups(), [pending])
+            try repository.removeCredentialCleanup(id: pending.id)
+        }
+        try autoreleasepool {
+            let container = try VeyraPersistence.makeContainer(storeURL: url)
+            XCTAssertTrue(try SwiftDataRepository(container: container).pendingCredentialCleanups().isEmpty)
+        }
     }
 
     func testProjectCreateReadUpdateDelete() throws {
@@ -441,7 +621,7 @@ final class PersistenceTests: XCTestCase {
             credentialReference: reference.rawValue
         )
 
-        XCTAssertEqual(account.credentialReference, reference.rawValue)
+        XCTAssertEqual(account.credentialReference, Optional(reference.rawValue))
         XCTAssertEqual(account.baseURL?.absoluteString, "https://api.example.com/v1")
 
         let mirror = Mirror(reflecting: account)
@@ -472,7 +652,7 @@ final class PersistenceTests: XCTestCase {
         XCTAssertEqual(updated.baseURL, account.baseURL)
         XCTAssertEqual(updated.createdAt, account.createdAt)
         XCTAssertEqual(updated.updatedAt, timestamp)
-        XCTAssertEqual(updated.credentialReference, replacement.rawValue)
+        XCTAssertEqual(updated.credentialReference, Optional(replacement.rawValue))
         XCTAssertNotEqual(updated.credentialReference, account.credentialReference)
         XCTAssertEqual(try SwiftDataRepository(container: container).providerAccount(id: account.id), updated)
 
@@ -541,7 +721,7 @@ final class PersistenceTests: XCTestCase {
             let container = try VeyraPersistence.makeContainer(storeURL: url)
             _ = try SwiftDataRepository(container: container).createProject(name: "Existing", description: "")
         }
-        let schema = Schema(versionedSchema: VeyraSchemaV2.self)
+        let schema = Schema(versionedSchema: VeyraSchemaV3.self)
         let container = try ModelContainer(
             for: schema, migrationPlan: VeyraMigrationPlan.self,
             configurations: [ModelConfiguration(schema: schema, url: url, allowsSave: false)]
@@ -594,7 +774,7 @@ final class PersistenceTests: XCTestCase {
 
         let reader = ModelContext(container)
         let stored = try XCTUnwrap(reader.fetch(FetchDescriptor<ProviderAccount>()).first)
-        XCTAssertEqual(stored.credentialReference, reference)
+        XCTAssertEqual(stored.credentialReference, Optional(reference))
         XCTAssertEqual(stored.updatedAt, timestamp)
     }
 

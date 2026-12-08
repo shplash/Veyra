@@ -36,7 +36,7 @@ struct ProviderAccountRecord: Equatable, Sendable {
     let providerIdentifier: String
     let displayName: String
     let baseURL: URL?
-    let credentialReference: String
+    let credentialReference: String?
     let createdAt: Date
     let updatedAt: Date
 }
@@ -120,7 +120,7 @@ protocol AgentRunRepository {
 }
 
 @MainActor
-final class SwiftDataRepository: ProjectRepository, ConversationRepository, MessageRepository, ProviderAccountRepository, AgentRunRepository {
+final class SwiftDataRepository: ProjectRepository, ConversationRepository, MessageRepository, ProviderAccountRepository, AgentRunRepository, CredentialLifecycleMetadataStore {
     private var context: ModelContext
     private let now: @Sendable () -> Date
 
@@ -349,6 +349,178 @@ final class SwiftDataRepository: ProjectRepository, ConversationRepository, Mess
         guard let model = try runModel(id: id) else { throw RepositoryError.notFound }
         context.delete(model)
         try save()
+    }
+
+    func credentialAccounts() throws -> [ProviderAccountRecord] {
+        try allProviderAccounts()
+    }
+
+    func credentialAccount(id: UUID) throws -> ProviderAccountRecord? {
+        try providerAccount(id: id)
+    }
+
+    func enqueueCredentialCleanup(reference: String) throws -> PendingCredentialCleanup {
+        guard UUID(uuidString: reference) != nil else {
+            throw CredentialLifecycleStoreError.invalidAccount
+        }
+        var descriptor = FetchDescriptor<VeyraSchemaV3.CredentialCleanup>(
+            predicate: #Predicate { $0.credentialReference == reference },
+            sortBy: [SortDescriptor(\.createdAt)]
+        )
+        descriptor.fetchLimit = 1
+        if let existing = try fetch(descriptor).first {
+            return PendingCredentialCleanup(
+                id: existing.id,
+                credentialReference: existing.credentialReference,
+                createdAt: existing.createdAt
+            )
+        }
+        let record = VeyraSchemaV3.CredentialCleanup(credentialReference: reference, createdAt: now())
+        context.insert(record)
+        try saveCredentialLifecycle()
+        return PendingCredentialCleanup(id: record.id, credentialReference: reference, createdAt: record.createdAt)
+    }
+
+    func commitNewCredentialAccount(
+        configuration: ProviderAccountConfiguration,
+        credentialReference: String,
+        orphanCleanupID: UUID
+    ) throws -> ProviderAccountRecord {
+        guard UUID(uuidString: credentialReference) != nil,
+              let orphan = try cleanupModel(id: orphanCleanupID),
+              orphan.credentialReference == credentialReference else {
+            throw CredentialLifecycleStoreError.invalidAccount
+        }
+        let timestamp = now()
+        let model = ProviderAccount(
+            providerIdentifier: configuration.provider.rawValue,
+            displayName: configuration.displayName,
+            baseURLString: configuration.baseURL?.absoluteString,
+            credentialReference: credentialReference,
+            createdAt: timestamp,
+            updatedAt: timestamp
+        )
+        context.insert(model)
+        context.delete(orphan)
+        do {
+            try saveCredentialLifecycle()
+            return try providerRecord(model)
+        } catch let error as CredentialLifecycleStoreError {
+            throw error
+        } catch {
+            throw CredentialLifecycleStoreError.persistenceFailed
+        }
+    }
+
+    func commitCredentialReplacement(
+        accountID: UUID,
+        oldReference: String?,
+        newReference: String,
+        orphanCleanupID: UUID
+    ) throws -> ProviderAccountRecord {
+        guard oldReference.map({ UUID(uuidString: $0) != nil }) ?? true,
+              UUID(uuidString: newReference) != nil,
+              oldReference != newReference,
+              let model = try providerModel(id: accountID),
+              model.credentialReference == oldReference,
+              let orphan = try cleanupModel(id: orphanCleanupID),
+              orphan.credentialReference == newReference else {
+            throw CredentialLifecycleStoreError.invalidAccount
+        }
+        _ = try providerRecord(model)
+        model.credentialReference = newReference
+        model.updatedAt = now()
+        if let oldReference {
+            context.insert(VeyraSchemaV3.CredentialCleanup(credentialReference: oldReference, createdAt: now()))
+        }
+        context.delete(orphan)
+        do {
+            try saveCredentialLifecycle()
+            return try providerRecord(model)
+        } catch let error as CredentialLifecycleStoreError {
+            throw error
+        } catch {
+            throw CredentialLifecycleStoreError.persistenceFailed
+        }
+    }
+
+    func commitCredentialRemoval(accountID: UUID, oldReference: String) throws -> ProviderAccountRecord {
+        guard UUID(uuidString: oldReference) != nil,
+              let model = try providerModel(id: accountID),
+              model.credentialReference == oldReference else {
+            throw CredentialLifecycleStoreError.invalidAccount
+        }
+        _ = try providerRecord(model)
+        model.credentialReference = nil
+        model.updatedAt = now()
+        context.insert(VeyraSchemaV3.CredentialCleanup(credentialReference: oldReference, createdAt: now()))
+        do {
+            try saveCredentialLifecycle()
+            return try providerRecord(model)
+        } catch let error as CredentialLifecycleStoreError {
+            throw error
+        } catch {
+            throw CredentialLifecycleStoreError.persistenceFailed
+        }
+    }
+
+    func commitCredentialAccountDeletion(accountID: UUID, oldReference: String?) throws {
+        guard let model = try providerModel(id: accountID) else {
+            throw CredentialLifecycleStoreError.invalidAccount
+        }
+        _ = try providerRecord(model)
+        if let oldReference {
+            guard UUID(uuidString: oldReference) != nil, model.credentialReference == oldReference else {
+                throw CredentialLifecycleStoreError.invalidAccount
+            }
+            context.insert(VeyraSchemaV3.CredentialCleanup(credentialReference: oldReference, createdAt: now()))
+        } else if model.credentialReference != nil {
+            throw CredentialLifecycleStoreError.invalidAccount
+        }
+        context.delete(model)
+        do {
+            try saveCredentialLifecycle()
+        } catch let error as CredentialLifecycleStoreError {
+            throw error
+        } catch {
+            throw CredentialLifecycleStoreError.persistenceFailed
+        }
+    }
+
+    func pendingCredentialCleanups() throws -> [PendingCredentialCleanup] {
+        try fetch(FetchDescriptor<VeyraSchemaV3.CredentialCleanup>(
+            sortBy: [SortDescriptor(\.createdAt)]
+        )).map {
+            PendingCredentialCleanup(id: $0.id, credentialReference: $0.credentialReference, createdAt: $0.createdAt)
+        }
+    }
+
+    func isCredentialReferenceInUse(_ reference: String) throws -> Bool {
+        var descriptor = FetchDescriptor<ProviderAccount>(
+            predicate: #Predicate { $0.credentialReference == Optional(reference) }
+        )
+        descriptor.fetchLimit = 1
+        return try fetch(descriptor).first != nil
+    }
+
+    func removeCredentialCleanup(id: UUID) throws {
+        guard let model = try cleanupModel(id: id) else { return }
+        context.delete(model)
+        try saveCredentialLifecycle()
+    }
+
+    private func saveCredentialLifecycle() throws {
+        do {
+            try save()
+        } catch {
+            throw CredentialLifecycleStoreError.persistenceFailed
+        }
+    }
+
+    private func cleanupModel(id: UUID) throws -> VeyraSchemaV3.CredentialCleanup? {
+        var descriptor = FetchDescriptor<VeyraSchemaV3.CredentialCleanup>(predicate: #Predicate { $0.id == id })
+        descriptor.fetchLimit = 1
+        return try fetch(descriptor).first
     }
 
     private func projectModel(id: UUID) throws -> VeyraProject? {
@@ -750,6 +922,25 @@ actor KeychainCredentialStore {
         try check(status)
         guard let data = result as? Data else { throw KeychainCredentialError.invalidData }
         return data
+    }
+
+    func status(reference: CredentialReference) throws -> KeychainCredentialStatus {
+        var query = baseQuery(reference: reference)
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        let status = SecItemCopyMatching(query as CFDictionary, nil)
+        switch status {
+        case errSecSuccess:
+            return .configured
+        case errSecItemNotFound:
+            return .missing
+        case errSecInteractionNotAllowed:
+            return .locked
+        case errSecNotAvailable:
+            return .unavailable
+        default:
+            try check(status)
+            return .missing
+        }
     }
 
     func update(secret: Data, for reference: CredentialReference) throws {
