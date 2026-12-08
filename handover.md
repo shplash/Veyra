@@ -5,7 +5,8 @@
 - **Repository:** `https://github.com/shplash/Veyra` (private); default branch `main`.
 - **Working branch:** `feat/phase-1-foundation`.
 - **Pull request:** [#3](https://github.com/shplash/Veyra/pull/3), open and unmerged. PR #2 was merged on 7 December; Phase 0 is historical, not the current work branch.
-- **Current code checkpoint:** `b8ecad03cd4d0eebff122d52ae6679bdc753dc53`.
+- **Current branch checkpoint:** `7630121200c2b9c949a63ac1253580d81789ee61` (documentation-only commit after the tested source checkpoint).
+- **Last tested source checkpoint:** `b8ecad03cd4d0eebff122d52ae6679bdc753dc53`.
 - **Milestone:** Phase 1 persistence, credential security and provider-neutral contracts. Phase 2 has not started.
 - **Recovery:** fixed Swift 6 schema metadata isolation, rebuilt historical UUID-only project relationships during migration, hardened local storage and validated imported provider configuration/diagnostics.
 
