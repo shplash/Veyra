@@ -29,6 +29,25 @@ struct ProviderAccountConfiguration: Equatable, Codable, Sendable {
         self.displayName = trimmedName
         self.baseURL = baseURL
     }
+
+    private enum CodingKeys: String, CodingKey {
+        case provider, displayName, baseURL
+    }
+
+    init(from decoder: any Decoder) throws {
+        do {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            try self.init(
+                provider: values.decode(ProviderID.self, forKey: .provider),
+                displayName: values.decode(String.self, forKey: .displayName),
+                baseURL: values.decodeIfPresent(URL.self, forKey: .baseURL)
+            )
+        } catch let error as ProviderConfigurationError {
+            throw error
+        } catch {
+            throw ProviderConfigurationError.invalidBaseURL
+        }
+    }
 }
 
 enum ProviderConfigurationError: Error, Equatable, LocalizedError, Sendable {
@@ -58,7 +77,7 @@ enum CustomProviderURL {
         guard url.user == nil, url.password == nil else {
             throw ProviderConfigurationError.baseURLContainsCredentials
         }
-        guard url.fragment == nil else {
+        guard url.fragment == nil, url.query == nil else {
             throw ProviderConfigurationError.invalidBaseURL
         }
     }
@@ -114,8 +133,8 @@ struct ModelCatalogueEntry: Identifiable, Equatable, Codable, Sendable {
     let provider: ProviderID
     let displayName: String
     let contextWindowTokens: Int?
-    let inputModalities: Set<ModelModality>
-    let outputModalities: Set<ModelModality>
+    let inputModalities: Set<ModelModality>?
+    let outputModalities: Set<ModelModality>?
     let capabilities: ModelCapabilities
     let provenance: CatalogueProvenance
 }
@@ -205,26 +224,40 @@ enum ProviderErrorKind: String, Equatable, Codable, Sendable {
     case malformedResponse
     case server
     case unknown
+
+    var safeMessage: String {
+        switch self {
+        case .authentication: "The provider rejected the credential."
+        case .authorisation: "The provider denied access."
+        case .invalidRequest: "The provider could not accept the request."
+        case .modelUnavailable: "The requested model is unavailable."
+        case .rateLimited: "The provider rate limit was reached."
+        case .timeout: "The provider request timed out."
+        case .cancelled: "The provider request was cancelled."
+        case .transport: "The provider connection failed."
+        case .malformedResponse: "The provider returned an invalid response."
+        case .server: "The provider is temporarily unavailable."
+        case .unknown: "The provider request failed."
+        }
+    }
 }
 
 struct ProviderError: Error, Equatable, Codable, LocalizedError, CustomStringConvertible, Sendable {
     let kind: ProviderErrorKind
     let retryability: Retryability
     let statusCode: Int?
-    let safeMessage: String
 
     init(
         kind: ProviderErrorKind,
         retryability: Retryability,
-        statusCode: Int? = nil,
-        safeMessage: String
+        statusCode: Int? = nil
     ) {
         self.kind = kind
         self.retryability = retryability
         self.statusCode = statusCode
-        self.safeMessage = safeMessage
     }
 
+    var safeMessage: String { kind.safeMessage }
     var errorDescription: String? { safeMessage }
     var description: String { safeMessage }
 }
@@ -237,6 +270,23 @@ struct ProviderRequestTimeout: Equatable, Codable, Sendable {
             throw ProviderRequestPolicyError.invalidTimeout
         }
         duration = .seconds(seconds)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case duration
+    }
+
+    init(from decoder: any Decoder) throws {
+        do {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            let duration = try values.decode(Duration.self, forKey: .duration)
+            guard duration >= .seconds(1), duration <= .seconds(600) else {
+                throw ProviderRequestPolicyError.invalidTimeout
+            }
+            self.duration = duration
+        } catch {
+            throw ProviderRequestPolicyError.invalidTimeout
+        }
     }
 }
 
@@ -256,5 +306,12 @@ enum ProviderCancellationReason: String, Equatable, Codable, Sendable {
 
 enum ConnectionTestResult: Equatable, Codable, Sendable {
     case reachable(latencyMilliseconds: Int, authenticated: Bool)
-    case rejected(kind: ProviderErrorKind, safeMessage: String)
+    case rejected(kind: ProviderErrorKind)
+
+    var safeMessage: String? {
+        switch self {
+        case .reachable: nil
+        case let .rejected(kind): kind.safeMessage
+        }
+    }
 }

@@ -98,18 +98,22 @@ final class ProviderContractTests: XCTestCase {
         XCTAssertEqual(decoded, events)
     }
 
-    func testProviderErrorDescriptionUsesOnlySafeMessage() {
-        let syntheticSecret = "sk-test-\(UUID().uuidString)"
-        let error = ProviderError(
-            kind: .authentication,
-            retryability: .notRetryable,
-            statusCode: 401,
-            safeMessage: "The provider rejected the credential."
-        )
+    func testProviderErrorDiscardsUntrustedMessageDuringDecoding() throws {
+        let syntheticSecret = "synthetic-provider-secret-\(UUID().uuidString)"
+        let data = try JSONSerialization.data(withJSONObject: [
+            "kind": "authentication", "retryability": "notRetryable", "statusCode": 401,
+            "safeMessage": syntheticSecret
+        ])
+        let error = try JSONDecoder().decode(ProviderError.self, from: data)
+        let diagnostics = [
+            String(describing: error), String(reflecting: error), error.localizedDescription,
+            String(decoding: try JSONEncoder().encode(error), as: UTF8.self)
+        ]
 
         XCTAssertEqual(error.errorDescription, "The provider rejected the credential.")
-        XCTAssertFalse(String(describing: error).contains(syntheticSecret))
+        XCTAssertTrue(diagnostics.allSatisfy { !$0.contains(syntheticSecret) })
         XCTAssertEqual(error.retryability, .notRetryable)
+        XCTAssertEqual(error.statusCode, 401)
     }
 
     func testTimeoutRejectsOutOfRangeValues() {
@@ -119,15 +123,90 @@ final class ProviderContractTests: XCTestCase {
     }
 
     func testCancellationAndTimeoutAreDistinctErrorKinds() {
-        let cancelled = ProviderError(kind: .cancelled, retryability: .notRetryable, safeMessage: "Cancelled.")
-        let timedOut = ProviderError(kind: .timeout, retryability: .retryable, safeMessage: "Timed out.")
+        let cancelled = ProviderError(kind: .cancelled, retryability: .notRetryable)
+        let timedOut = ProviderError(kind: .timeout, retryability: .retryable)
 
         XCTAssertNotEqual(cancelled.kind, timedOut.kind)
         XCTAssertEqual(timedOut.retryability, .retryable)
     }
 
+    func testImportedAccountConfigurationEnforcesValidation() throws {
+        let valid = try ProviderAccountConfiguration(
+            provider: .custom, displayName: " Account ", baseURL: URL(string: "https://api.example.com/v1")
+        )
+        XCTAssertEqual(try JSONDecoder().decode(ProviderAccountConfiguration.self, from: JSONEncoder().encode(valid)), valid)
+        let syntheticSecret = "synthetic-url-secret-\(UUID().uuidString)"
+        let cases: [(String, String, ProviderConfigurationError)] = [
+            (" ", "https://api.example.com", .emptyDisplayName),
+            ("Account", "http://api.example.com", .insecureBaseURL),
+            ("Account", "https://user:password@api.example.com", .baseURLContainsCredentials),
+            ("Account", "https://api.example.com?api_key=\(syntheticSecret)", .invalidBaseURL)
+        ]
+        for (name, url, expected) in cases {
+            let data = try JSONSerialization.data(withJSONObject: ["provider": "custom", "displayName": name, "baseURL": url])
+            XCTAssertThrowsError(try JSONDecoder().decode(ProviderAccountConfiguration.self, from: data)) { error in
+                XCTAssertEqual(error as? ProviderConfigurationError, expected)
+                XCTAssertFalse(String(reflecting: error).contains(syntheticSecret))
+                XCTAssertFalse(error.localizedDescription.contains(syntheticSecret))
+            }
+        }
+    }
+
+    func testCustomURLRejectsQueryAndFragmentWithoutEchoingInput() throws {
+        let sentinel = "synthetic-url-secret-\(UUID().uuidString)"
+        for suffix in ["?api_key=\(sentinel)", "?", "#\(sentinel)"] {
+            let url = try XCTUnwrap(URL(string: "https://api.example.com/v1\(suffix)"))
+            XCTAssertThrowsError(try ProviderAccountConfiguration(provider: .custom, displayName: "Account", baseURL: url)) { error in
+                XCTAssertEqual(error as? ProviderConfigurationError, .invalidBaseURL)
+                XCTAssertFalse(error.localizedDescription.contains(sentinel))
+            }
+        }
+    }
+
+    func testDecodedTimeoutCannotBypassDurationBounds() throws {
+        struct TimeoutPayload: Encodable { let duration: Duration }
+        for seconds in [-1, 0, 601] {
+            let data = try JSONEncoder().encode(TimeoutPayload(duration: .seconds(seconds)))
+            XCTAssertThrowsError(try JSONDecoder().decode(ProviderRequestTimeout.self, from: data)) { error in
+                XCTAssertEqual(error as? ProviderRequestPolicyError, .invalidTimeout)
+            }
+        }
+        for seconds in [1, 60, 600] {
+            let timeout = try ProviderRequestTimeout(seconds: seconds)
+            XCTAssertEqual(try JSONDecoder().decode(ProviderRequestTimeout.self, from: JSONEncoder().encode(timeout)), timeout)
+        }
+    }
+
+    func testUnknownModalitiesAreNotKnownEmptyModalities() throws {
+        let unknown = ModelCatalogueEntry(
+            id: "unknown", provider: .custom, displayName: "Unknown", contextWindowTokens: nil,
+            inputModalities: nil, outputModalities: nil, capabilities: .unknown, provenance: .userDefined
+        )
+        let knownEmpty = ModelCatalogueEntry(
+            id: "empty", provider: .custom, displayName: "Empty", contextWindowTokens: nil,
+            inputModalities: [], outputModalities: [], capabilities: .unknown, provenance: .userDefined
+        )
+        let decoded = try JSONDecoder().decode(ModelCatalogueEntry.self, from: JSONEncoder().encode(unknown))
+        XCTAssertNil(decoded.inputModalities)
+        XCTAssertNil(decoded.outputModalities)
+        XCTAssertEqual(knownEmpty.inputModalities, [])
+        XCTAssertNotEqual(decoded.inputModalities, knownEmpty.inputModalities)
+    }
+
+    func testConnectionTestIgnoresUntrustedDiagnosticText() throws {
+        let sentinel = "synthetic-connection-secret-\(UUID().uuidString)"
+        let payload = try JSONSerialization.data(withJSONObject: [
+            "rejected": ["kind": "authentication", "safeMessage": sentinel]
+        ])
+        let result = try JSONDecoder().decode(ConnectionTestResult.self, from: payload)
+        let encoded = try JSONEncoder().encode(result)
+        XCTAssertEqual(result.safeMessage, ProviderErrorKind.authentication.safeMessage)
+        XCTAssertFalse(String(reflecting: result).contains(sentinel))
+        XCTAssertFalse(String(decoding: encoded, as: UTF8.self).contains(sentinel))
+    }
+
     func testConnectionTestResultRoundTrips() throws {
-        let result = ConnectionTestResult.rejected(kind: .authorisation, safeMessage: "Forbidden.")
+        let result = ConnectionTestResult.rejected(kind: .authorisation)
 
         let data = try JSONEncoder().encode(result)
         let decoded = try JSONDecoder().decode(ConnectionTestResult.self, from: data)

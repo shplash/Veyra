@@ -435,6 +435,11 @@ final class SwiftDataRepository: ProjectRepository, ConversationRepository, Mess
         let baseURL: URL?
         if let string = model.baseURLString {
             guard let parsed = URL(string: string) else { throw RepositoryError.invalidURL }
+            do {
+                try CustomProviderURL.validate(parsed)
+            } catch {
+                throw RepositoryError.invalidURL
+            }
             baseURL = parsed
         } else {
             baseURL = nil

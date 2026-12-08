@@ -215,7 +215,7 @@ final class PersistenceTests: XCTestCase {
     }
 
     func testMigrationPlanAdvancesFromVersionOneToTwo() {
-        let versions = VeyraMigrationPlan.schemas.map(\.versionIdentifier)
+        let versions = VeyraMigrationPlan.schemas.map { $0.versionIdentifier }
 
         XCTAssertEqual(versions, [Schema.Version(1, 0, 0), Schema.Version(2, 0, 0)])
         XCTAssertEqual(VeyraMigrationPlan.stages.count, 1)
