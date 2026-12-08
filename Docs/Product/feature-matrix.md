@@ -8,35 +8,46 @@ Status meanings:
 - **Blocked:** requires an external product, legal or platform decision.
 - **Unverified:** code exists but has not yet passed the required build or test environment.
 
+## Evidence checkpoint
+
+Phase 1 foundations exist on `feat/phase-1-foundation`; PR #3 remains unmerged. Run `48019206298` at `37d132f4911d7699d03d70b6779d1ab3c7de9b4d` executed 89 tests: 88 passed and one attachment-protection test failed with two simulator metadata assertions. The run failed; this matrix does not declare Phase 1 acceptance green. Passing suites from that run are evidence for that commit and scope, not proof of later source or device behaviour.
+
+Recovery commit `b8ecad03cd4d0eebff122d52ae6679bdc753dc53` retains the requested-protection distinction, removes a silent 500-project enumeration cap, validates existing provider metadata before credential-reference replacement and recreates the repository context after failed saves. Run `48051336972` passed at that revision: 95 tests executed, zero failures, zero skipped; Foundation-only typecheck, unsigned Release build, IPA validation and artifact upload also passed. Real Security Keychain CRUD passed on the ad-hoc-signed simulator; no physical-device locked-state or hardware file-protection proof is claimed. See the [architecture](../Architecture/architecture.md) and [security model](../Security/security-model.md) for lifecycle and test boundaries.
+
+## Implementation matrix
+
 | Feature | Status | Technical dependency | Test status | Known limitation |
 |---|---|---|---|---|
 | Native iPhone app shell | Partial | SwiftUI, iOS 18 | Compiled and linked in hosted CI run 47807414778 | Foundation only; no provider or agent engine |
 | Home dashboard | Partial | SwiftUI, SwiftData queries | Compiled in hosted CI | Shows only real local counts; no provider status yet |
 | Five-area navigation | Partial | SwiftUI `TabView` | Compiled in hosted CI | Information architecture needs user testing |
 | Light/dark/system appearance | Partial | `AppStorage`, SwiftUI | Compiled in hosted CI | No snapshot/contrast suite yet |
-| Project records | Partial | SwiftData | Project timestamp XCTest passed in hosted CI | Files, memory and environment absent |
-| Conversation records | Partial | SwiftData | Conversation rename/timestamp XCTest passed in hosted CI | No messages or provider calls |
-| Agent task records | Partial | SwiftData | Task-status round-trip XCTest passed in hosted CI | No agent creates tasks yet |
-| Local project creation/deletion | Partial | SwiftUI, SwiftData | Compiled in hosted CI; no UI test | No deletion confirmation or linked-resource policy yet |
-| Local conversation creation/deletion | Partial | SwiftUI, SwiftData | Compiled in hosted CI; no UI test | No message composer |
-| GitHub Actions build/test workflow | Implemented | GitHub Actions macOS 15, Xcode 16 | Run 47807414778 passed on 7 December 2026 | Privilege split revalidated by the latest pull-request run; release path is separate |
-| CI privilege separation | Implemented | GitHub Actions job-level permissions | Verified by workflow definition and pull-request run behaviour | `build` holds `contents: read` only; `release` is `workflow_dispatch` on `main` only and does not check out source |
-| Unsigned IPA packaging | Partial | Release device build, `ditto`, workflow artifact | Release build, metadata and `Payload/Veyra.app` archive checks passed in run 47807414778 | IPA requires signing before normal-device installation |
-| Private draft-release publication | Partial, unverified | Workflow artifact transfer, `gh release`, draft check | Implemented with draft verification, upload size verification and IPA-only cleanup; no manual dispatch on `main` has exercised it yet | Must not be described as verified until a real `workflow_dispatch` run on `main` completes it |
-| Draft-release asset cleanup safety | Partial, unverified | `gh release delete-asset`, name filtering | Logic restricted to `Veyra-*.ipa`; unrelated assets are explicitly preserved | Needs one manual dispatch on `main` with a deliberately unrelated test asset attached |
-| Workflow-run pruning | Partial, unverified | GitHub Actions API, repository token | Safeguards, dry-run preview, retention input and current-run protection implemented; manual run pending | Destructive behaviour must be observed on disposable completed runs, dry run first |
+| Project records | Partial | V2 SwiftData schema; project repository | Model, repository and relationship tests passed at `37d132f` in run `48019206298` | Views still use direct SwiftData; no workspace or repository-driven UI |
+| Conversation records | Partial | V2 schema, conversation/message repositories | CRUD, ordering and cascade tests passed at `37d132f` | Message storage is a foundation API; UI has no message composer or provider calls |
+| Agent task records | Partial | V2 schema | Status round-trip and relationship tests passed at `37d132f` | No engine creates or executes tasks |
+| Local project creation/deletion | Partial | SwiftUI, direct SwiftData | Compiled in hosted CI; no UI test | Database cascades do not delete attachment bytes or credentials; no deletion confirmation |
+| Local conversation creation/deletion | Partial | SwiftUI, direct SwiftData | Compiled in hosted CI; no UI test | No message composer; no coordinated file cleanup |
+| Versioned schema and migration | Partial | `VeyraSchemaV1`, `VeyraSchemaV2`, custom migration stage | Released-unversioned and explicit-V1 on-disk migration/reopen/CRUD/cascade tests passed at `37d132f` | Eleven V2 records; legacy UUID project links backfilled; arbitrary/corrupt stores not proven |
+| Repository foundation | Partial | Main-actor protocols, private `ModelContext`, Sendable records | Repository, relationship, rollback, 501-record and malformed-metadata suites passed at `b8ecad0` / run `48051336972` | Explicit saves/rollback and fixed errors; not every record has a repository; views not migrated |
+| GitHub Actions build/test workflow | Implemented | GitHub Actions macOS 15, Xcode 16 | Historical Phase 0 run `47825554865` and Phase 1 run `48051336972` passed; `.xcresult` gate reported 95/0/0 | Privileged draft-release job is skipped on PRs; historical cleanup/prune execution remains unverified |
+| CI privilege separation | Implemented | GitHub Actions job-level permissions | Workflow/source review and historical pull-request behaviour | `build` holds `contents: read` only; privileged release is `workflow_dispatch` on `main` only, without source checkout |
+| Unsigned IPA packaging | Partial | Release device build, `ditto`, workflow artifact | Historical run `47825554865`: Release build and artifact/release IPA byte equality verified | Historical Phase 0 proof, not current Phase 1 artifact acceptance; normal-device installation requires signing |
+| Private draft-release publication | Partial | Workflow artifact transfer, `gh release`, draft check | Run `47825554865` on `main` created a private draft and verified the 176488-byte IPA upload | First creation/upload verified; does not prove replacement cleanup |
+| Draft-release asset cleanup safety | Partial, unverified | `gh release delete-asset`, name filtering | Logic restricted to `Veyra-*.ipa`; no exercised superseded-IPA deletion or unrelated-asset preservation | Needs a separately authorised controlled test; do not infer safety from first creation |
+| Workflow-run pruning | Partial, unverified | GitHub Actions API, repository token | Safeguards and dry-run logic statically reviewed; observed workflow-specific history contained no runs | No preview/deletion proof; needs disposable completed runs and dry run first |
 | App icon | Planned | Approved VEYRA brand asset | None | Asset catalogue currently has no `AppIcon.appiconset` |
-| Provider abstraction | Planned | Provider-neutral contracts | None | Contracts should follow first vertical slice |
-| Secure API-key storage | Planned | Keychain Security framework | None | Must precede real provider setup |
-| Model discovery and picker | Planned | Provider APIs, catalogue provenance | None | Unknown capabilities must remain unknown |
-| Streaming chat | Planned | URLSession/SSE | None | First adapter not selected in code |
-| Agent execution loop | Planned | Durable run state machine | None | Must remain independent of UI/runtime |
+| Provider abstraction | Partial | Foundation-only provider-neutral value contracts | Nineteen contract tests passed at `37d132f`; isolated typecheck passed in the observed steps of `48049660621` and `48051336972` | Identifiers, content/events and metadata are not adapters, connection tests or provider/modality support |
+| Secure API-key storage | Partial | Security-backed `KeychainCredentialStore` actor | Seventeen real Keychain tests and two status-mapping tests passed on ad-hoc simulator at `37d132f` | CRUD/replace/delete and accessibility attributes exercised; no physical-device lock proof or settings flow; DB stores references only |
+| Model discovery and picker | Planned | Provider APIs, catalogue provenance | Contract round-trips only; no discovery execution | Unknown capabilities/context/modalities remain unknown; no catalogue fetch or picker |
+| Streaming chat | Planned | URLSession/SSE, provider adapter | Stream-event Codable tests only; no transport tests | No networking, request construction, stream parser or model calls |
+| Agent execution loop | Planned | Durable run state machine | Stored run-state round-trips passed at `37d132f`, not execution tests | Run/event/tool/approval records exist; transition policy and orchestration absent |
 | Parallel tool execution | Planned | Structured task groups, policy | None | Read-only independent tools only by default |
 | Cancellation and recovery | Planned | Durable checkpoints | None | Needs app-termination tests |
 | Context compaction | Planned | Context manager, summariser | None | Summary provenance needed |
 | Sub-agents | Planned | Scoped run delegation | None | Parent permissions cap child permissions |
-| Activity centre | Partial | AgentTask query | Compiled in hosted CI | Read-only list; no real engine events |
-| Project file workspace | Planned | Application Support, file coordination | None | Security-scoped imports needed |
+| Activity centre | Partial | Direct `AgentTask` query | Compiled in hosted CI; no execution UI tests | Read-only records; no engine, audit or verified execution-event pipeline |
+| Attachment file storage | Partial | `AttachmentFileStore`, Application Support, CryptoKit | All 25 attachment tests passed at `b8ecad0` / run `48051336972`; deterministic policy and platform-aware metadata checks passed | Atomic writes request complete protection; path-based TOCTOU risk; no DB/file coordination or locked-device proof |
+| Project file workspace | Planned | File coordination, scoped import and permissions | Attachment primitive tests only | No file browser/importer, project-root permission model or security-scoped imports |
 | On-device Linux runtime | Blocked | Runtime, licence and App Store ADR | None | Not approved; no simulated terminal |
 | Remote execution runner | Planned | Service protocol and trust model | None | Product hosting decision unresolved |
 | Native terminal | Blocked | Approved execution runtime, PTY renderer | None | Must display real output only |
@@ -51,13 +62,13 @@ Status meanings:
 | Voice input/output | Planned | Speech, AVFoundation | None | Audio/privacy lifecycle not designed |
 | Notifications | Planned | UserNotifications | None | Content redaction policy needed |
 | App Intents/Shortcuts | Planned | App Intents | None | Cannot promise long background runs |
-| Granular permission engine | Planned | Policy store and evaluator | None | Architecture only |
-| Audit log | Planned | Append-oriented event records | None | Redaction and retention required |
+| Granular permission engine | Planned | Policy store and evaluator | Approval-record persistence/cascades only; no policy tests | Stored approvals and static Restricted label do not evaluate or enforce grants |
+| Audit log | Planned | Append-oriented event recorder | Event-record relationship tests only | `AgentEvent` schema exists; no recorder, automatic redaction or retention service |
 | Encrypted export/import | Planned | CryptoKit, archive format | None | Format and recovery-key UX unresolved |
 | CloudKit sync | Planned | CloudKit, conflict resolution | None | Local-only must remain available |
 | Diagnostics export | Planned | Redacted event store | None | Must exclude secrets and private content |
-| Unit test target | Implemented | XCTest, hosted iPhone simulator | All three current tests passed in run 47807414778 | Coverage is limited to foundation model behaviour |
-| Integration tests | Planned | Ephemeral stores, URLProtocol | None | No provider or repository layer yet |
+| Unit test target | Implemented | XCTest, hosted iPhone simulator | Run `48051336972`: 95 tests executed, 0 failed, 0 skipped; suite-metrics gate passed | Simulator evidence is not physical-device lock/protection proof |
+| Integration tests | Partial | In-memory/on-disk SwiftData, real Security, attachment filesystem | Migration, repository, Keychain, attachment and provider suites passed at `b8ecad0` / run `48051336972` | No provider URLProtocol tests or physical-device locked/protection test; DB/file/Keychain cleanup is not one transaction |
 | UI tests | Planned | XCUITest | None | Add with first critical workflow |
 | Open-source licence | Blocked | Product and legal decision | Not applicable | No `LICENSE` file intentionally |
 | VEYRA trademark/App Store clearance | Blocked | Legal and marketplace searches | Not started | Working name only |
