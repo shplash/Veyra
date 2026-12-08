@@ -2,7 +2,7 @@ import Foundation
 import SwiftData
 
 enum VeyraSchemaV1: VersionedSchema {
-    static let versionIdentifier = Schema.Version(1, 0, 0)
+    static var versionIdentifier: Schema.Version { Schema.Version(1, 0, 0) }
 
     static var models: [any PersistentModel.Type] {
         [VeyraProject.self, Conversation.self, AgentTask.self]
@@ -85,7 +85,7 @@ enum VeyraSchemaV1: VersionedSchema {
 }
 
 enum VeyraSchemaV2: VersionedSchema {
-    static let versionIdentifier = Schema.Version(2, 0, 0)
+    static var versionIdentifier: Schema.Version { Schema.Version(2, 0, 0) }
 
     static var models: [any PersistentModel.Type] {
         [
@@ -494,10 +494,12 @@ enum VeyraMigrationPlan: SchemaMigrationPlan {
         [migrateV1toV2]
     }
 
-    static let migrateV1toV2 = MigrationStage.lightweight(
-        fromVersion: VeyraSchemaV1.self,
-        toVersion: VeyraSchemaV2.self
-    )
+    static var migrateV1toV2: MigrationStage {
+        MigrationStage.lightweight(
+            fromVersion: VeyraSchemaV1.self,
+            toVersion: VeyraSchemaV2.self
+        )
+    }
 }
 
 enum MessageRole: String, Codable, CaseIterable, Sendable {
