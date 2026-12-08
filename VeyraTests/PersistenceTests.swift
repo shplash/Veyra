@@ -554,6 +554,48 @@ final class PersistenceTests: XCTestCase {
             XCTAssertFalse(error.localizedDescription.contains(sentinel))
         }
         XCTAssertEqual(try repository.allProjects().map(\.name), ["Existing"])
+        let reader = ModelContext(container)
+        XCTAssertEqual(try reader.fetch(FetchDescriptor<VeyraProject>()).map(\.name), ["Existing"])
+        let reopened = try VeyraPersistence.makeContainer(storeURL: url)
+        XCTAssertEqual(try SwiftDataRepository(container: reopened).allProjects().map(\.name), ["Existing"])
+    }
+
+    func testAllProjectsReturnsEveryRecordBeyondFiveHundred() throws {
+        let (container, repository) = try makeStore()
+        let context = ModelContext(container)
+        let projects = (0...500).map { VeyraProject(name: "Project \($0)") }
+        for project in projects { context.insert(project) }
+        try context.save()
+
+        let records = try repository.allProjects()
+
+        XCTAssertEqual(records.count, 501)
+        XCTAssertEqual(Set(records.map(\.id)), Set(projects.map(\.id)))
+    }
+
+    func testRejectedCredentialReplacementDoesNotMutateMalformedAccount() throws {
+        let (container, repository) = try makeStore()
+        let context = ModelContext(container)
+        let reference = CredentialReference.generated().rawValue
+        let timestamp = Date(timeIntervalSince1970: 25)
+        let account = ProviderAccount(
+            providerIdentifier: "custom", displayName: "Malformed",
+            baseURLString: "https://[", credentialReference: reference,
+            createdAt: timestamp, updatedAt: timestamp
+        )
+        context.insert(account)
+        try context.save()
+
+        assertRepositoryError(.invalidURL) {
+            _ = try repository.replaceCredentialReference(
+                accountID: account.id, credentialReference: CredentialReference.generated().rawValue
+            )
+        }
+
+        let reader = ModelContext(container)
+        let stored = try XCTUnwrap(reader.fetch(FetchDescriptor<ProviderAccount>()).first)
+        XCTAssertEqual(stored.credentialReference, reference)
+        XCTAssertEqual(stored.updatedAt, timestamp)
     }
 
     func testMalformedStoredProviderURLThrowsInvalidURL() throws {

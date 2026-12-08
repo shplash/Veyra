@@ -121,7 +121,7 @@ protocol AgentRunRepository {
 
 @MainActor
 final class SwiftDataRepository: ProjectRepository, ConversationRepository, MessageRepository, ProviderAccountRepository, AgentRunRepository {
-    private let context: ModelContext
+    private var context: ModelContext
     private let now: @Sendable () -> Date
 
     init(container: ModelContainer, now: @escaping @Sendable () -> Date = { .now }) {
@@ -148,10 +148,9 @@ final class SwiftDataRepository: ProjectRepository, ConversationRepository, Mess
     }
 
     func allProjects() throws -> [ProjectRecord] {
-        var descriptor = FetchDescriptor<VeyraProject>(
+        let descriptor = FetchDescriptor<VeyraProject>(
             sortBy: [SortDescriptor(\.updatedAt, order: .reverse)]
         )
-        descriptor.fetchLimit = 500
         return try fetch(descriptor).map(projectRecord)
     }
 
@@ -298,6 +297,7 @@ final class SwiftDataRepository: ProjectRepository, ConversationRepository, Mess
         guard UUID(uuidString: credentialReference) != nil else {
             throw RepositoryError.invalidCredentialReference
         }
+        _ = try providerRecord(model)
         model.credentialReference = credentialReference
         model.updatedAt = now()
         try save()
@@ -400,7 +400,10 @@ final class SwiftDataRepository: ProjectRepository, ConversationRepository, Mess
         do {
             try context.save()
         } catch {
+            let container = context.container
             context.rollback()
+            context = ModelContext(container)
+            context.autosaveEnabled = false
             throw RepositoryError.persistenceFailed
         }
     }
