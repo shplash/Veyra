@@ -4,19 +4,209 @@ import XCTest
 
 @MainActor
 final class PersistenceTests: XCTestCase {
-    private var container: ModelContainer!
-    private var repository: SwiftDataRepository!
+    func testDeletingProjectCascadesThroughAllOwnedRecordsOnly() throws {
+        let (container, repository) = try makeStore()
+        let graph = try insertGraph(in: container)
+        let unrelated = try insertGraph(in: container)
 
-    override func setUpWithError() throws {
-        try super.setUpWithError()
-        container = try VeyraPersistence.makeContainer(inMemory: true)
-        repository = SwiftDataRepository(container: container)
+        try repository.deleteProject(id: graph.projectID)
+
+        XCTAssertEqual(try storedIDs(in: container), graph.allIDs.union(unrelated.allIDs).subtracting(graph.projectCascade))
+        XCTAssertNil(try SwiftDataRepository(container: container).project(id: graph.projectID))
+        let context = ModelContext(container)
+        let account = try XCTUnwrap(context.fetch(FetchDescriptor<ProviderAccount>()).first { $0.id == graph.accountID })
+        XCTAssertEqual(account.modelSelections.map(\.id), [graph.globalSelectionID])
     }
 
-    override func tearDownWithError() throws {
-        repository = nil
-        container = nil
-        try super.tearDownWithError()
+    func testDeletingConversationCascadesWithoutDeletingProjectOrItsOtherChildren() throws {
+        let (container, repository) = try makeStore()
+        let graph = try insertGraph(in: container)
+        let unrelated = try insertGraph(in: container)
+
+        try repository.deleteConversation(id: graph.conversationID)
+
+        XCTAssertEqual(try storedIDs(in: container), graph.allIDs.union(unrelated.allIDs).subtracting(graph.conversationCascade))
+        let context = ModelContext(container)
+        let project = try XCTUnwrap(context.fetch(FetchDescriptor<VeyraProject>()).first { $0.id == graph.projectID })
+        XCTAssertTrue(project.conversations.isEmpty)
+        XCTAssertEqual(project.tasks.count, 1)
+        XCTAssertEqual(project.attachments.count, 1)
+        XCTAssertEqual(project.modelSelections.count, 1)
+    }
+
+    func testDeletingRunCascadesToEventsToolsAndBothApprovalPathsOnly() throws {
+        let (container, repository) = try makeStore()
+        let graph = try insertGraph(in: container)
+        let unrelated = try insertGraph(in: container)
+
+        try repository.deleteAgentRun(id: graph.runID)
+
+        XCTAssertEqual(try storedIDs(in: container), graph.allIDs.union(unrelated.allIDs).subtracting(graph.runCascade))
+        let context = ModelContext(container)
+        let conversation = try XCTUnwrap(context.fetch(FetchDescriptor<Conversation>()).first { $0.id == graph.conversationID })
+        XCTAssertTrue(conversation.agentRuns.isEmpty)
+        XCTAssertEqual(conversation.messages.count, 1)
+    }
+
+    func testDeletingToolCascadesToItsApprovalsButPreservesRunAndRunOnlyApproval() throws {
+        let (container, _) = try makeStore()
+        let graph = try insertGraph(in: container)
+        let unrelated = try insertGraph(in: container)
+        let context = ModelContext(container)
+        let tool = try XCTUnwrap(context.fetch(FetchDescriptor<ToolInvocation>()).first { $0.id == graph.toolID })
+
+        context.delete(tool)
+        try context.save()
+
+        XCTAssertEqual(try storedIDs(in: container), graph.allIDs.union(unrelated.allIDs).subtracting(graph.toolCascade))
+        let reader = ModelContext(container)
+        let run = try XCTUnwrap(reader.fetch(FetchDescriptor<AgentRun>()).first { $0.id == graph.runID })
+        XCTAssertTrue(run.toolInvocations.isEmpty)
+        XCTAssertEqual(run.events.count, 1)
+        XCTAssertEqual(run.approvals.count, 1)
+    }
+
+    func testDeletingProviderCascadesToSelectionsWithoutDeletingScopeOwners() throws {
+        let (container, repository) = try makeStore()
+        let graph = try insertGraph(in: container)
+        let unrelated = try insertGraph(in: container)
+
+        try repository.deleteProviderAccount(id: graph.accountID)
+
+        XCTAssertEqual(try storedIDs(in: container), graph.allIDs.union(unrelated.allIDs).subtracting(graph.selectionIDs.union([graph.accountID])))
+        let context = ModelContext(container)
+        let project = try XCTUnwrap(context.fetch(FetchDescriptor<VeyraProject>()).first { $0.id == graph.projectID })
+        let conversation = try XCTUnwrap(context.fetch(FetchDescriptor<Conversation>()).first { $0.id == graph.conversationID })
+        XCTAssertTrue(project.modelSelections.isEmpty)
+        XCTAssertTrue(conversation.modelSelections.isEmpty)
+    }
+
+    func testDeletingLeafRecordsNullifiesInversesWithoutDeletingOwners() throws {
+        let (container, _) = try makeStore()
+        let graph = try insertGraph(in: container)
+        let context = ModelContext(container)
+        for model in try context.fetch(FetchDescriptor<AgentTask>()) { context.delete(model) }
+        for model in try context.fetch(FetchDescriptor<Message>()) { context.delete(model) }
+        for model in try context.fetch(FetchDescriptor<Attachment>()) { context.delete(model) }
+        for model in try context.fetch(FetchDescriptor<ModelSelection>()) { context.delete(model) }
+        for model in try context.fetch(FetchDescriptor<AgentEvent>()) { context.delete(model) }
+        for model in try context.fetch(FetchDescriptor<ApprovalRecord>()) { context.delete(model) }
+        try context.save()
+
+        XCTAssertEqual(try storedIDs(in: container), graph.allIDs.subtracting(graph.leafIDs))
+        let reader = ModelContext(container)
+        let project = try XCTUnwrap(reader.fetch(FetchDescriptor<VeyraProject>()).first)
+        let conversation = try XCTUnwrap(reader.fetch(FetchDescriptor<Conversation>()).first)
+        let account = try XCTUnwrap(reader.fetch(FetchDescriptor<ProviderAccount>()).first)
+        let run = try XCTUnwrap(reader.fetch(FetchDescriptor<AgentRun>()).first)
+        let tool = try XCTUnwrap(reader.fetch(FetchDescriptor<ToolInvocation>()).first)
+        XCTAssertTrue(project.tasks.isEmpty && project.attachments.isEmpty && project.modelSelections.isEmpty)
+        XCTAssertTrue(conversation.messages.isEmpty && conversation.attachments.isEmpty && conversation.modelSelections.isEmpty)
+        XCTAssertTrue(account.modelSelections.isEmpty)
+        XCTAssertTrue(run.events.isEmpty && run.approvals.isEmpty)
+        XCTAssertTrue(tool.approvals.isEmpty)
+        XCTAssertEqual(conversation.project?.id, project.id)
+        XCTAssertEqual(run.conversation?.id, conversation.id)
+        XCTAssertEqual(tool.run?.id, run.id)
+    }
+
+    private struct Graph {
+        let projectID: UUID
+        let conversationID: UUID
+        let accountID: UUID
+        let globalSelectionID: UUID
+        let runID: UUID
+        let toolID: UUID
+        let projectCascade: Set<UUID>
+        let conversationCascade: Set<UUID>
+        let runCascade: Set<UUID>
+        let toolCascade: Set<UUID>
+        let selectionIDs: Set<UUID>
+        let leafIDs: Set<UUID>
+
+        var allIDs: Set<UUID> {
+            projectCascade.union([accountID, globalSelectionID])
+        }
+    }
+
+    private func insertGraph(in container: ModelContainer) throws -> Graph {
+        let context = ModelContext(container)
+        let project = VeyraProject(name: "Project", projectDescription: "Description")
+        let conversation = Conversation(title: "Thread", project: project)
+        let task = AgentTask(title: "Task", status: .waitingForApproval, project: project)
+        let message = Message(role: .assistant, kind: .text, body: "Reply", sequence: 0, conversation: conversation)
+        let projectAttachment = Attachment(displayName: "Project file", mediaType: "text/plain", byteCount: 1, sha256: "digest", project: project)
+        let conversationAttachment = Attachment(displayName: "Conversation file", mediaType: "text/plain", byteCount: 2, sha256: "digest", conversation: conversation)
+        let account = ProviderAccount(providerIdentifier: "custom", displayName: "Account", credentialReference: CredentialReference.generated().rawValue)
+        let globalSelection = ModelSelection(modelIdentifier: "global-model", scope: .global, account: account)
+        let projectSelection = ModelSelection(modelIdentifier: "project-model", scope: .project, account: account, project: project)
+        let conversationSelection = ModelSelection(modelIdentifier: "conversation-model", scope: .conversation, account: account, conversation: conversation)
+        let run = AgentRun(state: .awaitingApproval, conversation: conversation)
+        let event = AgentEvent(sequence: 0, kind: "state", summary: "Awaiting approval", run: run)
+        let tool = ToolInvocation(toolIdentifier: "local.read", argumentsDigest: "digest", run: run)
+        let runApproval = ApprovalRecord(decision: .approved, argumentsDigest: "digest", resource: "project", run: run)
+        let toolApproval = ApprovalRecord(decision: .denied, argumentsDigest: "digest", resource: "project", toolInvocation: tool)
+        let sharedApproval = ApprovalRecord(decision: .revoked, argumentsDigest: "digest", resource: "project", run: run, toolInvocation: tool)
+        context.insert(project)
+        context.insert(conversation)
+        context.insert(task)
+        context.insert(message)
+        context.insert(projectAttachment)
+        context.insert(conversationAttachment)
+        context.insert(account)
+        context.insert(globalSelection)
+        context.insert(projectSelection)
+        context.insert(conversationSelection)
+        context.insert(run)
+        context.insert(event)
+        context.insert(tool)
+        context.insert(runApproval)
+        context.insert(toolApproval)
+        context.insert(sharedApproval)
+        try context.save()
+
+        let toolCascade: Set<UUID> = [tool.id, toolApproval.id, sharedApproval.id]
+        let runCascade = toolCascade.union([run.id, event.id, runApproval.id])
+        let conversationCascade = runCascade.union([conversation.id, message.id, conversationAttachment.id, conversationSelection.id])
+        let projectCascade = conversationCascade.union([project.id, task.id, projectAttachment.id, projectSelection.id])
+        let selections: Set<UUID> = [globalSelection.id, projectSelection.id, conversationSelection.id]
+        let leaves = selections.union([task.id, message.id, projectAttachment.id, conversationAttachment.id, event.id, runApproval.id, toolApproval.id, sharedApproval.id])
+        return Graph(
+            projectID: project.id, conversationID: conversation.id, accountID: account.id,
+            globalSelectionID: globalSelection.id, runID: run.id, toolID: tool.id,
+            projectCascade: projectCascade, conversationCascade: conversationCascade,
+            runCascade: runCascade, toolCascade: toolCascade, selectionIDs: selections, leafIDs: leaves
+        )
+    }
+
+    private func storedIDs(in container: ModelContainer) throws -> Set<UUID> {
+        let context = ModelContext(container)
+        var ids = Set(try context.fetch(FetchDescriptor<VeyraProject>()).map(\.id))
+        ids.formUnion(try context.fetch(FetchDescriptor<Conversation>()).map(\.id))
+        ids.formUnion(try context.fetch(FetchDescriptor<AgentTask>()).map(\.id))
+        ids.formUnion(try context.fetch(FetchDescriptor<Message>()).map(\.id))
+        ids.formUnion(try context.fetch(FetchDescriptor<Attachment>()).map(\.id))
+        ids.formUnion(try context.fetch(FetchDescriptor<ProviderAccount>()).map(\.id))
+        ids.formUnion(try context.fetch(FetchDescriptor<ModelSelection>()).map(\.id))
+        ids.formUnion(try context.fetch(FetchDescriptor<AgentRun>()).map(\.id))
+        ids.formUnion(try context.fetch(FetchDescriptor<AgentEvent>()).map(\.id))
+        ids.formUnion(try context.fetch(FetchDescriptor<ToolInvocation>()).map(\.id))
+        ids.formUnion(try context.fetch(FetchDescriptor<ApprovalRecord>()).map(\.id))
+        return ids
+    }
+
+    private func assertRepositoryError(
+        _ expected: RepositoryError, _ operation: () throws -> Void,
+        file: StaticString = #filePath, line: UInt = #line
+    ) {
+        XCTAssertThrowsError(try operation(), file: file, line: line) { error in
+            XCTAssertEqual(error as? RepositoryError, expected, file: file, line: line)
+        }
+    }
+
+    private func makeStore(at date: Date = Date(timeIntervalSince1970: 100)) throws -> (ModelContainer, SwiftDataRepository) {
+        let container = try VeyraPersistence.makeContainer(inMemory: true)
+        return (container, SwiftDataRepository(container: container, now: { date }))
     }
 
     func testSchemaDeclaresAllPhaseOneModels() {
@@ -32,94 +222,213 @@ final class PersistenceTests: XCTestCase {
     }
 
     func testProjectCreateReadUpdateDelete() throws {
+        let (container, repository) = try makeStore()
         let created = try repository.createProject(name: "Research", description: "Initial")
+        XCTAssertEqual(try repository.project(id: created.id), created)
+        XCTAssertEqual(created.createdAt, Date(timeIntervalSince1970: 100))
+        XCTAssertEqual(created.updatedAt, created.createdAt)
 
-        let updated = try repository.updateProject(
-            id: created.id,
-            name: "Research v2",
-            description: "Revised"
-        )
+        let updatedAt = Date(timeIntervalSince1970: 200)
+        let writer = SwiftDataRepository(container: container, now: { updatedAt })
+        let updated = try writer.updateProject(id: created.id, name: "Research v2", description: "Revised")
+        let reader = SwiftDataRepository(container: container)
+        XCTAssertEqual(try reader.project(id: created.id), updated)
+        XCTAssertEqual(updated.id, created.id)
         XCTAssertEqual(updated.name, "Research v2")
-        XCTAssertEqual(try repository.project(id: created.id)?.description, "Revised")
+        XCTAssertEqual(updated.description, "Revised")
+        XCTAssertEqual(updated.createdAt, created.createdAt)
+        XCTAssertEqual(updated.updatedAt, updatedAt)
+        XCTAssertEqual(created.name, "Research")
+        XCTAssertEqual(try reader.allProjects(), [updated])
 
-        try repository.deleteProject(id: created.id)
-        XCTAssertNil(try repository.project(id: created.id))
+        try writer.deleteProject(id: created.id)
+        XCTAssertNil(try SwiftDataRepository(container: container).project(id: created.id))
     }
 
-    func testDeletingProjectCascadesToConversationsAndMessages() throws {
-        let project = try repository.createProject(name: "Launch", description: "")
-        let conversation = try repository.createConversation(title: "Kickoff", projectID: project.id)
-        _ = try repository.appendMessage(
-            conversationID: conversation.id,
-            role: .user,
-            kind: .text,
-            body: "First"
-        )
+    func testConversationCreateReadRenameDeleteAndProjectFiltering() throws {
+        let (container, repository) = try makeStore()
+        let project = try repository.createProject(name: "Project", description: "")
+        let otherProject = try repository.createProject(name: "Other", description: "")
+        let created = try repository.createConversation(title: "Draft", projectID: project.id)
+        let other = try repository.createConversation(title: "Other", projectID: otherProject.id)
+        let standalone = try repository.createConversation(title: "Standalone", projectID: nil)
+        XCTAssertEqual(try repository.conversation(id: created.id), created)
+        XCTAssertEqual(created.projectID, project.id)
+        XCTAssertNil(standalone.projectID)
+        XCTAssertEqual(created.createdAt, created.updatedAt)
+        XCTAssertEqual(try repository.conversations(projectID: project.id), [created])
+        XCTAssertEqual(try repository.conversations(projectID: otherProject.id), [other])
+        XCTAssertEqual(Set(try repository.conversations(projectID: nil).map(\.id)), [created.id, other.id, standalone.id])
 
-        try repository.deleteProject(id: project.id)
+        let updatedAt = Date(timeIntervalSince1970: 200)
+        let writer = SwiftDataRepository(container: container, now: { updatedAt })
+        let renamed = try writer.renameConversation(id: created.id, title: "Planning")
+        XCTAssertEqual(renamed.id, created.id)
+        XCTAssertEqual(renamed.title, "Planning")
+        XCTAssertEqual(renamed.projectID, project.id)
+        XCTAssertEqual(renamed.createdAt, created.createdAt)
+        XCTAssertEqual(renamed.updatedAt, updatedAt)
+        XCTAssertEqual(created.title, "Draft")
+        XCTAssertEqual(try SwiftDataRepository(container: container).conversation(id: created.id), renamed)
 
-        XCTAssertNil(try repository.conversation(id: conversation.id))
-        XCTAssertTrue(try repository.messages(conversationID: conversation.id).isEmpty)
+        try writer.deleteConversation(id: created.id)
+        let reader = SwiftDataRepository(container: container)
+        XCTAssertNil(try reader.conversation(id: created.id))
+        XCTAssertEqual(try reader.project(id: project.id), project)
+        XCTAssertEqual(Set(try reader.conversations(projectID: nil).map(\.id)), [other.id, standalone.id])
     }
 
-    func testConversationRejectsUnknownProjectRelationship() throws {
-        XCTAssertThrowsError(
-            try repository.createConversation(title: "Orphan", projectID: UUID())
-        ) { error in
-            XCTAssertEqual(error as? RepositoryError, .invalidRelationship)
+    func testMessageAppendReadDeletePreservesConversationAndOtherMessages() throws {
+        let (container, repository) = try makeStore()
+        let conversation = try repository.createConversation(title: "Thread", projectID: nil)
+        let other = try repository.createConversation(title: "Other", projectID: nil)
+        let timestamp = Date(timeIntervalSince1970: 200)
+        let writer = SwiftDataRepository(container: container, now: { timestamp })
+        let first = try writer.appendMessage(conversationID: conversation.id, role: .user, kind: .image, body: "Image")
+        let second = try writer.appendMessage(conversationID: conversation.id, role: .assistant, kind: .text, body: "Reply")
+        let unrelated = try writer.appendMessage(conversationID: other.id, role: .tool, kind: .tool, body: "Result")
+        XCTAssertEqual(first.conversationID, conversation.id)
+        XCTAssertEqual(first.role, .user)
+        XCTAssertEqual(first.kind, .image)
+        XCTAssertEqual(first.body, "Image")
+        XCTAssertEqual(first.createdAt, timestamp)
+        XCTAssertEqual(first.sequence, 0)
+        XCTAssertEqual(second.sequence, 1)
+        XCTAssertEqual(unrelated.sequence, 0)
+        XCTAssertEqual(try writer.conversation(id: conversation.id)?.updatedAt, timestamp)
+        XCTAssertEqual(try SwiftDataRepository(container: container).messages(conversationID: conversation.id), [first, second])
+
+        try writer.deleteMessage(id: first.id)
+        let reader = SwiftDataRepository(container: container)
+        XCTAssertEqual(try reader.messages(conversationID: conversation.id), [second])
+        XCTAssertEqual(try reader.messages(conversationID: other.id), [unrelated])
+        XCTAssertNotNil(try reader.conversation(id: conversation.id))
+        let appended = try writer.appendMessage(conversationID: conversation.id, role: .user, kind: .file, body: "File")
+        XCTAssertEqual(appended.sequence, 2)
+    }
+
+    func testUnknownRelationshipsAreRejectedWithoutInsertingRecords() throws {
+        let (container, repository) = try makeStore()
+        let missing = UUID()
+        assertRepositoryError(.invalidRelationship) {
+            _ = try repository.createConversation(title: "Orphan", projectID: missing)
         }
+        assertRepositoryError(.invalidRelationship) {
+            _ = try repository.appendMessage(conversationID: missing, role: .user, kind: .text, body: "Orphan")
+        }
+        assertRepositoryError(.invalidRelationship) {
+            _ = try repository.createAgentRun(conversationID: missing)
+        }
+        XCTAssertTrue(try storedIDs(in: container).isEmpty)
     }
 
     func testMessagesKeepMonotonicSequencePerConversation() throws {
+        let (_, repository) = try makeStore()
         let conversation = try repository.createConversation(title: "Thread", projectID: nil)
-
-        _ = try repository.appendMessage(conversationID: conversation.id, role: .user, kind: .text, body: "One")
-        _ = try repository.appendMessage(conversationID: conversation.id, role: .assistant, kind: .text, body: "Two")
-        _ = try repository.appendMessage(conversationID: conversation.id, role: .user, kind: .text, body: "Three")
-
-        let sequences = try repository.messages(conversationID: conversation.id).map(\.sequence)
-        XCTAssertEqual(sequences, [0, 1, 2])
-    }
-
-    func testAgentRunTransitionRecordsCompletionTimestamp() throws {
-        let run = try repository.createAgentRun(conversationID: nil)
-        XCTAssertEqual(run.state, .created)
-
-        let failed = try repository.transitionAgentRun(id: run.id, to: .failed, errorCode: "timeout")
-
-        XCTAssertEqual(failed.state, .failed)
-        XCTAssertEqual(failed.errorCode, "timeout")
-        XCTAssertNotNil(failed.completedAt)
-    }
-
-    func testDeletingAgentRunRemovesItFromStore() throws {
-        let run = try repository.createAgentRun(conversationID: nil)
-
-        try repository.deleteAgentRun(id: run.id)
-
-        XCTAssertNil(try repository.agentRun(id: run.id))
-    }
-
-    func testMissingRecordsThrowNotFound() throws {
-        XCTAssertThrowsError(try repository.deleteProject(id: UUID())) { error in
-            XCTAssertEqual(error as? RepositoryError, .notFound)
+        let other = try repository.createConversation(title: "Other", projectID: nil)
+        for body in ["One", "Two", "Three"] {
+            _ = try repository.appendMessage(conversationID: conversation.id, role: .user, kind: .text, body: body)
+            _ = try repository.appendMessage(conversationID: other.id, role: .user, kind: .text, body: body)
         }
-        XCTAssertThrowsError(try repository.renameConversation(id: UUID(), title: "x")) { error in
-            XCTAssertEqual(error as? RepositoryError, .notFound)
+        XCTAssertEqual(try repository.messages(conversationID: conversation.id).map(\.sequence), [0, 1, 2])
+        XCTAssertEqual(try repository.messages(conversationID: other.id).map(\.sequence), [0, 1, 2])
+    }
+
+    func testAgentRunCreateReadTransitionDelete() throws {
+        let (container, repository) = try makeStore()
+        let conversation = try repository.createConversation(title: "Thread", projectID: nil)
+        let created = try repository.createAgentRun(conversationID: conversation.id)
+        let standalone = try repository.createAgentRun(conversationID: nil)
+        XCTAssertEqual(try repository.agentRun(id: created.id), created)
+        XCTAssertEqual(created.state, .created)
+        XCTAssertEqual(created.conversationID, conversation.id)
+        XCTAssertEqual(created.createdAt, created.updatedAt)
+        XCTAssertNil(created.completedAt)
+        XCTAssertNil(created.errorCode)
+        XCTAssertNil(standalone.conversationID)
+
+        let timestamp = Date(timeIntervalSince1970: 200)
+        let writer = SwiftDataRepository(container: container, now: { timestamp })
+        let updated = try writer.transitionAgentRun(id: created.id, to: .requestingModel, errorCode: nil)
+        XCTAssertEqual(updated.id, created.id)
+        XCTAssertEqual(updated.conversationID, conversation.id)
+        XCTAssertEqual(updated.createdAt, created.createdAt)
+        XCTAssertEqual(updated.updatedAt, timestamp)
+        XCTAssertEqual(updated.state, .requestingModel)
+        XCTAssertNil(updated.completedAt)
+        XCTAssertEqual(created.state, .created)
+        XCTAssertEqual(try SwiftDataRepository(container: container).agentRun(id: created.id), updated)
+
+        try writer.deleteAgentRun(id: created.id)
+        let reader = SwiftDataRepository(container: container)
+        XCTAssertNil(try reader.agentRun(id: created.id))
+        XCTAssertEqual(try reader.agentRun(id: standalone.id), standalone)
+        XCTAssertEqual(try reader.conversation(id: conversation.id), conversation)
+    }
+
+    func testAllAgentRunStatesRoundTripAndOnlyTerminalStatesComplete() throws {
+        let (container, repository) = try makeStore()
+        let timestamp = Date(timeIntervalSince1970: 200)
+        let writer = SwiftDataRepository(container: container, now: { timestamp })
+        for state in AgentRunState.allCases {
+            let run = try repository.createAgentRun(conversationID: nil)
+            let errorCode: String? = state == .failed ? "timeout" : nil
+            let updated = try writer.transitionAgentRun(id: run.id, to: state, errorCode: errorCode)
+            XCTAssertEqual(updated.state, state)
+            XCTAssertEqual(updated.errorCode, errorCode)
+            XCTAssertEqual(updated.updatedAt, timestamp)
+            XCTAssertEqual(updated.completedAt, [.completed, .failed, .cancelled].contains(state) ? timestamp : nil)
+            XCTAssertEqual(try SwiftDataRepository(container: container).agentRun(id: run.id), updated)
         }
     }
 
-    func testInMemoryStoresStayIsolated() throws {
-        _ = try repository.createProject(name: "Only in first store", description: "")
+    func testMissingReadsReturnNilOrEmpty() throws {
+        let (_, repository) = try makeStore()
+        let missing = UUID()
+        XCTAssertNil(try repository.project(id: missing))
+        XCTAssertNil(try repository.conversation(id: missing))
+        XCTAssertNil(try repository.providerAccount(id: missing))
+        XCTAssertNil(try repository.agentRun(id: missing))
+        XCTAssertTrue(try repository.messages(conversationID: missing).isEmpty)
+        XCTAssertTrue(try repository.conversations(projectID: missing).isEmpty)
+    }
 
-        let otherContainer = try VeyraPersistence.makeContainer(inMemory: true)
-        let otherRepository = SwiftDataRepository(container: otherContainer)
+    func testMissingMutationsThrowNotFoundWithoutChangingStoredRecords() throws {
+        let (container, repository) = try makeStore()
+        let graph = try insertGraph(in: container)
+        let missing = UUID()
+        let operations: [() throws -> Void] = [
+            { _ = try repository.updateProject(id: missing, name: "x", description: "x") },
+            { try repository.deleteProject(id: missing) },
+            { _ = try repository.renameConversation(id: missing, title: "x") },
+            { try repository.deleteConversation(id: missing) },
+            { try repository.deleteMessage(id: missing) },
+            { _ = try repository.replaceCredentialReference(accountID: missing, credentialReference: "reference") },
+            { try repository.deleteProviderAccount(id: missing) },
+            { _ = try repository.transitionAgentRun(id: missing, to: .failed, errorCode: "timeout") },
+            { try repository.deleteAgentRun(id: missing) }
+        ]
+        for operation in operations {
+            assertRepositoryError(.notFound, operation)
+        }
+        XCTAssertEqual(try storedIDs(in: container), graph.allIDs)
+    }
 
-        XCTAssertEqual(try repository.allProjects().count, 1)
-        XCTAssertTrue(try otherRepository.allProjects().isEmpty)
+    func testInMemoryStoresStayIsolatedForAllV2Records() throws {
+        let (container, repository) = try makeStore()
+        let graph = try insertGraph(in: container)
+        let (otherContainer, otherRepository) = try makeStore()
+        XCTAssertEqual(try storedIDs(in: container), graph.allIDs)
+        XCTAssertTrue(try storedIDs(in: otherContainer).isEmpty)
+        XCTAssertNil(try otherRepository.project(id: graph.projectID))
+        XCTAssertNil(try otherRepository.conversation(id: graph.conversationID))
+        XCTAssertNil(try otherRepository.providerAccount(id: graph.accountID))
+        XCTAssertNil(try otherRepository.agentRun(id: graph.runID))
+        XCTAssertEqual(try repository.allProjects().map(\.id), [graph.projectID])
     }
 
     func testProviderAccountStoresReferenceAndNeverASecret() throws {
+        let (_, repository) = try makeStore()
         let configuration = try ProviderAccountConfiguration(
             provider: .openAI,
             displayName: "Primary",
@@ -141,21 +450,90 @@ final class PersistenceTests: XCTestCase {
         XCTAssertFalse(fieldNames.contains(where: { $0.lowercased().contains("secret") }))
     }
 
-    func testReplacingCredentialReferenceKeepsAccountIdentity() throws {
+    func testProviderAccountCreateReadReplaceDelete() throws {
+        let (container, repository) = try makeStore()
         let configuration = try ProviderAccountConfiguration(provider: .anthropic, displayName: "Work")
         let account = try repository.createProviderAccount(
             configuration: configuration,
             credentialReference: CredentialReference.generated().rawValue
         )
+        XCTAssertEqual(try repository.providerAccount(id: account.id), account)
+        XCTAssertEqual(account.providerIdentifier, "anthropic")
+        XCTAssertEqual(account.displayName, "Work")
+        XCTAssertNil(account.baseURL)
+        XCTAssertEqual(account.createdAt, account.updatedAt)
         let replacement = CredentialReference.generated()
-
-        let updated = try repository.replaceCredentialReference(
-            accountID: account.id,
-            credentialReference: replacement.rawValue
-        )
-
+        let timestamp = Date(timeIntervalSince1970: 200)
+        let writer = SwiftDataRepository(container: container, now: { timestamp })
+        let updated = try writer.replaceCredentialReference(accountID: account.id, credentialReference: replacement.rawValue)
         XCTAssertEqual(updated.id, account.id)
+        XCTAssertEqual(updated.providerIdentifier, account.providerIdentifier)
+        XCTAssertEqual(updated.displayName, account.displayName)
+        XCTAssertEqual(updated.baseURL, account.baseURL)
+        XCTAssertEqual(updated.createdAt, account.createdAt)
+        XCTAssertEqual(updated.updatedAt, timestamp)
         XCTAssertEqual(updated.credentialReference, replacement.rawValue)
         XCTAssertNotEqual(updated.credentialReference, account.credentialReference)
+        XCTAssertEqual(try SwiftDataRepository(container: container).providerAccount(id: account.id), updated)
+
+        try writer.deleteProviderAccount(id: account.id)
+        let reader = SwiftDataRepository(container: container)
+        XCTAssertNil(try reader.providerAccount(id: account.id))
+        XCTAssertTrue(try reader.allProviderAccounts().isEmpty)
+    }
+
+    func testListsUseDocumentedTimestampAndDisplayNameOrdering() throws {
+        let (container, repository) = try makeStore()
+        let older = try repository.createProject(name: "Older", description: "")
+        let first = try repository.createConversation(title: "First", projectID: older.id)
+        let timestamp = Date(timeIntervalSince1970: 200)
+        let writer = SwiftDataRepository(container: container, now: { timestamp })
+        let newer = try writer.createProject(name: "Newer", description: "")
+        let second = try writer.createConversation(title: "Second", projectID: older.id)
+        let zulu = try repository.createProviderAccount(
+            configuration: ProviderAccountConfiguration(provider: .custom, displayName: "Zulu"),
+            credentialReference: CredentialReference.generated().rawValue
+        )
+        let alpha = try writer.createProviderAccount(
+            configuration: ProviderAccountConfiguration(provider: .custom, displayName: "Alpha"),
+            credentialReference: CredentialReference.generated().rawValue
+        )
+        let reader = SwiftDataRepository(container: container)
+        XCTAssertEqual(try reader.allProjects().map(\.id), [newer.id, older.id])
+        XCTAssertEqual(try reader.conversations(projectID: older.id).map(\.id), [second.id, first.id])
+        XCTAssertEqual(try reader.conversations(projectID: nil).map(\.id), [second.id, first.id])
+        XCTAssertEqual(try reader.allProviderAccounts(), [alpha, zulu])
+    }
+
+    func testInvalidCredentialReferencesAreRejectedWithoutChangingAccounts() throws {
+        let (container, repository) = try makeStore()
+        let configuration = try ProviderAccountConfiguration(provider: .custom, displayName: "Account")
+        let account = try repository.createProviderAccount(
+            configuration: configuration, credentialReference: CredentialReference.generated().rawValue
+        )
+        for invalid in ["", "not-a-reference"] {
+            assertRepositoryError(.invalidCredentialReference) {
+                _ = try repository.createProviderAccount(configuration: configuration, credentialReference: invalid)
+            }
+            assertRepositoryError(.invalidCredentialReference) {
+                _ = try repository.replaceCredentialReference(accountID: account.id, credentialReference: invalid)
+            }
+        }
+        XCTAssertEqual(try repository.allProviderAccounts(), [account])
+        XCTAssertEqual(try SwiftDataRepository(container: container).providerAccount(id: account.id), account)
+    }
+
+    func testMalformedStoredProviderURLThrowsInvalidURL() throws {
+        let (container, repository) = try makeStore()
+        let context = ModelContext(container)
+        let account = ProviderAccount(
+            providerIdentifier: "custom", displayName: "Malformed",
+            baseURLString: "https://[", credentialReference: CredentialReference.generated().rawValue
+        )
+        let id = account.id
+        context.insert(account)
+        try context.save()
+        assertRepositoryError(.invalidURL) { _ = try repository.providerAccount(id: id) }
+        assertRepositoryError(.invalidURL) { _ = try repository.allProviderAccounts() }
     }
 }

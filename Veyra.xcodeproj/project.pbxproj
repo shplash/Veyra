@@ -31,6 +31,8 @@
 		A30000000000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B30000000000000000000001 /* Assets.xcassets */; };
 		A30000000000000000000002 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = B30000000000000000000002 /* PrivacyInfo.xcprivacy */; };
 		A40000000000000000000001 /* XCTest.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = B40000000000000000000001 /* XCTest.framework */; };
+		A20000000000000000000006 /* HistoricalMigrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000006 /* HistoricalMigrationTests.swift */; };
+		A20000000000000000000007 /* ReleasedPhaseZeroModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000000000000000000007 /* ReleasedPhaseZeroModels.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -70,6 +72,8 @@
 		B40000000000000000000001 /* XCTest.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = XCTest.framework; path = System/Library/Frameworks/XCTest.framework; sourceTree = SDKROOT; };
 		B50000000000000000000001 /* Veyra.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Veyra.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		B50000000000000000000002 /* VeyraTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = VeyraTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		B20000000000000000000006 /* HistoricalMigrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoricalMigrationTests.swift; sourceTree = "<group>"; };
+		B20000000000000000000007 /* ReleasedPhaseZeroModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReleasedPhaseZeroModels.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -117,6 +121,8 @@
 		C00200000000000000000001 /* VeyraTests */ = {
 			isa = PBXGroup;
 			children = (
+				B20000000000000000000006 /* HistoricalMigrationTests.swift */,
+				B20000000000000000000007 /* ReleasedPhaseZeroModels.swift */,
 				B20000000000000000000003 /* AttachmentStoreTests.swift */,
 				B20000000000000000000004 /* KeychainCredentialStoreTests.swift */,
 				B20000000000000000000002 /* PersistenceTests.swift */,
@@ -340,6 +346,8 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A20000000000000000000006 /* HistoricalMigrationTests.swift in Sources */,
+				A20000000000000000000007 /* ReleasedPhaseZeroModels.swift in Sources */,
 				A20000000000000000000003 /* AttachmentStoreTests.swift in Sources */,
 				A20000000000000000000004 /* KeychainCredentialStoreTests.swift in Sources */,
 				A20000000000000000000002 /* PersistenceTests.swift in Sources */,

@@ -495,9 +495,25 @@ enum VeyraMigrationPlan: SchemaMigrationPlan {
     }
 
     static var migrateV1toV2: MigrationStage {
-        MigrationStage.lightweight(
+        MigrationStage.custom(
             fromVersion: VeyraSchemaV1.self,
-            toVersion: VeyraSchemaV2.self
+            toVersion: VeyraSchemaV2.self,
+            willMigrate: nil,
+            didMigrate: { context in
+                let projects = try context.fetch(FetchDescriptor<VeyraSchemaV2.VeyraProject>())
+                let projectsByID = Dictionary(uniqueKeysWithValues: projects.map { ($0.id, $0) })
+                for conversation in try context.fetch(FetchDescriptor<VeyraSchemaV2.Conversation>()) {
+                    if let projectID = conversation.projectID {
+                        conversation.project = projectsByID[projectID]
+                    }
+                }
+                for task in try context.fetch(FetchDescriptor<VeyraSchemaV2.AgentTask>()) {
+                    if let projectID = task.projectID {
+                        task.project = projectsByID[projectID]
+                    }
+                }
+                try context.save()
+            }
         )
     }
 }
@@ -555,11 +571,22 @@ enum ApprovalDecision: String, Codable, CaseIterable, Sendable {
 enum VeyraPersistence {
     static func makeContainer(inMemory: Bool = false) throws -> ModelContainer {
         let schema = Schema(versionedSchema: VeyraSchemaV2.self)
-        let configuration = ModelConfiguration(
+        return try makeContainer(
             schema: schema,
-            isStoredInMemoryOnly: inMemory
+            configuration: ModelConfiguration(schema: schema, isStoredInMemoryOnly: inMemory)
         )
-        return try ModelContainer(
+    }
+
+    static func makeContainer(storeURL: URL) throws -> ModelContainer {
+        let schema = Schema(versionedSchema: VeyraSchemaV2.self)
+        return try makeContainer(
+            schema: schema,
+            configuration: ModelConfiguration(schema: schema, url: storeURL)
+        )
+    }
+
+    private static func makeContainer(schema: Schema, configuration: ModelConfiguration) throws -> ModelContainer {
+        try ModelContainer(
             for: schema,
             migrationPlan: VeyraMigrationPlan.self,
             configurations: [configuration]

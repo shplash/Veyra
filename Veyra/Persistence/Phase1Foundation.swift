@@ -55,6 +55,7 @@ enum RepositoryError: Error, Equatable, LocalizedError, Sendable {
     case notFound
     case invalidRelationship
     case invalidURL
+    case invalidCredentialReference
     case persistenceFailed
 
     var errorDescription: String? {
@@ -62,6 +63,7 @@ enum RepositoryError: Error, Equatable, LocalizedError, Sendable {
         case .notFound: "The requested record does not exist."
         case .invalidRelationship: "A related record does not exist."
         case .invalidURL: "The stored URL is invalid."
+        case .invalidCredentialReference: "A generated credential reference is required."
         case .persistenceFailed: "The local record could not be saved."
         }
     }
@@ -124,6 +126,7 @@ final class SwiftDataRepository: ProjectRepository, ConversationRepository, Mess
 
     init(container: ModelContainer, now: @escaping @Sendable () -> Date = { .now }) {
         context = ModelContext(container)
+        context.autosaveEnabled = false
         self.now = now
     }
 
@@ -261,6 +264,9 @@ final class SwiftDataRepository: ProjectRepository, ConversationRepository, Mess
         configuration: ProviderAccountConfiguration,
         credentialReference: String
     ) throws -> ProviderAccountRecord {
+        guard UUID(uuidString: credentialReference) != nil else {
+            throw RepositoryError.invalidCredentialReference
+        }
         let timestamp = now()
         let model = ProviderAccount(
             providerIdentifier: configuration.provider.rawValue,
@@ -289,6 +295,9 @@ final class SwiftDataRepository: ProjectRepository, ConversationRepository, Mess
         credentialReference: String
     ) throws -> ProviderAccountRecord {
         guard let model = try providerModel(id: accountID) else { throw RepositoryError.notFound }
+        guard UUID(uuidString: credentialReference) != nil else {
+            throw RepositoryError.invalidCredentialReference
+        }
         model.credentialReference = credentialReference
         model.updatedAt = now()
         try save()
@@ -385,6 +394,7 @@ final class SwiftDataRepository: ProjectRepository, ConversationRepository, Mess
         do {
             try context.save()
         } catch {
+            context.rollback()
             throw RepositoryError.persistenceFailed
         }
     }
@@ -486,26 +496,47 @@ actor AttachmentFileStore {
 
     init(rootURL: URL? = nil, fileManager: FileManager = .default) throws {
         self.fileManager = fileManager
-        if let rootURL {
-            self.rootURL = rootURL.standardizedFileURL
-        } else {
-            let support = try fileManager.url(
-                for: .applicationSupportDirectory,
-                in: .userDomainMask,
-                appropriateFor: nil,
-                create: true
+        do {
+            let directory: URL
+            if let rootURL {
+                guard rootURL.isFileURL,
+                      rootURL.host == nil || rootURL.host == "" || rootURL.host == "localhost" else {
+                    throw AttachmentStoreError.invalidIdentifier
+                }
+                directory = rootURL.standardizedFileURL
+            } else {
+                let support = try fileManager.url(
+                    for: .applicationSupportDirectory,
+                    in: .userDomainMask,
+                    appropriateFor: nil,
+                    create: true
+                )
+                directory = support
+                    .appendingPathComponent("VEYRA", isDirectory: true)
+                    .appendingPathComponent("Attachments", isDirectory: true)
+                    .standardizedFileURL
+            }
+            if let type = try Self.fileType(at: directory, fileManager: fileManager), type != .typeDirectory {
+                throw AttachmentStoreError.invalidIdentifier
+            }
+            try fileManager.createDirectory(
+                at: directory,
+                withIntermediateDirectories: true,
+                attributes: [.protectionKey: FileProtectionType.complete]
             )
-            self.rootURL = support
-                .appendingPathComponent("VEYRA", isDirectory: true)
-                .appendingPathComponent("Attachments", isDirectory: true)
-                .standardizedFileURL
+            self.rootURL = directory.resolvingSymlinksInPath().standardizedFileURL
+            try fileManager.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: self.rootURL.path)
+        } catch let error as AttachmentStoreError {
+            throw error
+        } catch {
+            throw AttachmentStoreError.writeFailed
         }
-        try fileManager.createDirectory(at: self.rootURL, withIntermediateDirectories: true)
     }
 
     func write(data: Data, id: UUID = UUID()) throws -> StoredAttachment {
-        let destination = try fileURL(for: id)
         do {
+            let destination = try fileURL(for: id)
+            try validateRegularFileIfPresent(at: destination)
             try data.write(to: destination, options: [.atomic, .completeFileProtection])
             let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
             return StoredAttachment(
@@ -514,66 +545,115 @@ actor AttachmentFileStore {
                 byteCount: Int64(data.count),
                 sha256: digest
             )
+        } catch let error as AttachmentStoreError {
+            throw error
         } catch {
             throw AttachmentStoreError.writeFailed
         }
     }
 
     func read(id: UUID) throws -> Data {
-        let source = try fileURL(for: id)
-        guard fileManager.fileExists(atPath: source.path) else {
-            throw AttachmentStoreError.missingFile
-        }
         do {
-            return try Data(contentsOf: source, options: .mappedIfSafe)
+            let source = try fileURL(for: id)
+            guard try validateRegularFileIfPresent(at: source) else {
+                throw AttachmentStoreError.missingFile
+            }
+            return try Data(contentsOf: source)
+        } catch let error as AttachmentStoreError {
+            throw error
         } catch {
             throw AttachmentStoreError.readFailed
         }
     }
 
     func delete(id: UUID) throws {
-        let source = try fileURL(for: id)
-        guard fileManager.fileExists(atPath: source.path) else { return }
         do {
+            let source = try fileURL(for: id)
+            guard try validateRegularFileIfPresent(at: source) else { return }
             try fileManager.removeItem(at: source)
+        } catch let error as AttachmentStoreError {
+            throw error
         } catch {
             throw AttachmentStoreError.deleteFailed
         }
     }
 
     func removeOrphans(retaining identifiers: Set<UUID>) throws -> [UUID] {
-        let contents = try fileManager.contentsOfDirectory(
-            at: rootURL,
-            includingPropertiesForKeys: [.isRegularFileKey],
-            options: [.skipsHiddenFiles]
-        )
-        var removed: [UUID] = []
-        for url in contents where url.pathExtension == "attachment" {
-            guard let identifier = UUID(uuidString: url.deletingPathExtension().lastPathComponent) else {
-                continue
+        do {
+            try validateRoot()
+            let contents = try fileManager.contentsOfDirectory(
+                at: rootURL,
+                includingPropertiesForKeys: nil,
+                options: [.skipsHiddenFiles]
+            )
+            var orphans: [UUID] = []
+            for url in contents where url.pathExtension == "attachment" {
+                guard let identifier = UUID(uuidString: url.deletingPathExtension().lastPathComponent),
+                      url.lastPathComponent == "\(identifier.uuidString.lowercased()).attachment" else {
+                    continue
+                }
+                _ = try validateRegularFileIfPresent(at: url)
+                if !identifiers.contains(identifier) {
+                    orphans.append(identifier)
+                }
             }
-            if !identifiers.contains(identifier) {
-                try fileManager.removeItem(at: url)
-                removed.append(identifier)
+            for identifier in orphans {
+                try delete(id: identifier)
             }
+            return orphans.sorted { $0.uuidString < $1.uuidString }
+        } catch let error as AttachmentStoreError {
+            throw error
+        } catch {
+            throw AttachmentStoreError.deleteFailed
         }
-        return removed
     }
 
     func fileExists(id: UUID) throws -> Bool {
-        fileManager.fileExists(atPath: try fileURL(for: id).path)
+        do {
+            return try validateRegularFileIfPresent(at: fileURL(for: id))
+        } catch let error as AttachmentStoreError {
+            throw error
+        } catch {
+            throw AttachmentStoreError.readFailed
+        }
     }
 
     private func fileURL(for id: UUID) throws -> URL {
+        try validateRoot()
         let candidate = rootURL
             .appendingPathComponent(id.uuidString.lowercased(), isDirectory: false)
             .appendingPathExtension("attachment")
             .standardizedFileURL
-        let rootPath = rootURL.path.hasSuffix("/") ? rootURL.path : rootURL.path + "/"
-        guard candidate.path.hasPrefix(rootPath) else {
+        guard candidate.deletingLastPathComponent().path == rootURL.path else {
             throw AttachmentStoreError.invalidIdentifier
         }
         return candidate
+    }
+
+    private func validateRoot() throws {
+        guard rootURL.resolvingSymlinksInPath().standardizedFileURL.path == rootURL.path,
+              try Self.fileType(at: rootURL, fileManager: fileManager) == .typeDirectory else {
+            throw AttachmentStoreError.invalidIdentifier
+        }
+    }
+
+    @discardableResult
+    private func validateRegularFileIfPresent(at url: URL) throws -> Bool {
+        guard let type = try Self.fileType(at: url, fileManager: fileManager) else { return false }
+        guard type == .typeRegular else { throw AttachmentStoreError.invalidIdentifier }
+        let attributes = try fileManager.attributesOfItem(atPath: url.path)
+        guard (attributes[.referenceCount] as? NSNumber)?.intValue == 1 else {
+            throw AttachmentStoreError.invalidIdentifier
+        }
+        return true
+    }
+
+    private static func fileType(at url: URL, fileManager: FileManager) throws -> FileAttributeType? {
+        do {
+            return try fileManager.attributesOfItem(atPath: url.path)[.type] as? FileAttributeType
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+            return nil
+        }
     }
 }
 
@@ -596,7 +676,22 @@ enum KeychainCredentialError: Error, Equatable, LocalizedError, CustomStringConv
     case itemNotFound
     case invalidData
     case interactionNotAllowed
+    case unavailable
+    case missingEntitlement
     case unexpectedStatus(OSStatus)
+
+    init?(status: OSStatus) {
+        switch status {
+        case errSecSuccess: return nil
+        case errSecDuplicateItem: self = .duplicateItem
+        case errSecItemNotFound: self = .itemNotFound
+        case errSecInteractionNotAllowed: self = .interactionNotAllowed
+        case errSecNotAvailable: self = .unavailable
+        case errSecMissingEntitlement: self = .missingEntitlement
+        case errSecDecode: self = .invalidData
+        default: self = .unexpectedStatus(status)
+        }
+    }
 
     var errorDescription: String? { description }
 
@@ -605,7 +700,9 @@ enum KeychainCredentialError: Error, Equatable, LocalizedError, CustomStringConv
         case .duplicateItem: "A credential already exists for this reference."
         case .itemNotFound: "The credential does not exist."
         case .invalidData: "The credential data is invalid."
-        case .interactionNotAllowed: "The credential is unavailable while the device is locked."
+        case .interactionNotAllowed: "The credential cannot be accessed without user interaction."
+        case .unavailable: "Secure credential storage is currently unavailable."
+        case .missingEntitlement: "The application is not entitled to access secure credential storage."
         case let .unexpectedStatus(status): "Keychain operation failed with status \(status)."
         }
     }
@@ -642,7 +739,10 @@ actor KeychainCredentialStore {
     func update(secret: Data, for reference: CredentialReference) throws {
         let status = SecItemUpdate(
             baseQuery(reference: reference) as CFDictionary,
-            [kSecValueData as String: secret] as CFDictionary
+            [
+                kSecValueData as String: secret,
+                kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+            ] as CFDictionary
         )
         try check(status)
     }
@@ -673,6 +773,7 @@ actor KeychainCredentialStore {
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: reference.rawValue,
+            kSecAttrSynchronizable as String: false,
             kSecUseDataProtectionKeychain as String: true
         ]
         if let accessGroup {
@@ -682,19 +783,8 @@ actor KeychainCredentialStore {
     }
 
     private func check(_ status: OSStatus) throws {
-        switch status {
-        case errSecSuccess:
-            return
-        case errSecDuplicateItem:
-            throw KeychainCredentialError.duplicateItem
-        case errSecItemNotFound:
-            throw KeychainCredentialError.itemNotFound
-        case errSecInteractionNotAllowed, errSecNotAvailable:
-            throw KeychainCredentialError.interactionNotAllowed
-        case errSecDecode:
-            throw KeychainCredentialError.invalidData
-        default:
-            throw KeychainCredentialError.unexpectedStatus(status)
+        if let error = KeychainCredentialError(status: status) {
+            throw error
         }
     }
 }
