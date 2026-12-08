@@ -152,7 +152,7 @@ final class SwiftDataRepository: ProjectRepository, ConversationRepository, Mess
             sortBy: [SortDescriptor(\.updatedAt, order: .reverse)]
         )
         descriptor.fetchLimit = 500
-        return try context.fetch(descriptor).map(projectRecord)
+        return try fetch(descriptor).map(projectRecord)
     }
 
     func updateProject(id: UUID, name: String, description: String) throws -> ProjectRecord {
@@ -209,7 +209,7 @@ final class SwiftDataRepository: ProjectRepository, ConversationRepository, Mess
                 sortBy: [SortDescriptor(\.updatedAt, order: .reverse)]
             )
         }
-        return try context.fetch(descriptor).map(conversationRecord)
+        return try fetch(descriptor).map(conversationRecord)
     }
 
     func renameConversation(id: UUID, title: String) throws -> ConversationRecord {
@@ -286,7 +286,7 @@ final class SwiftDataRepository: ProjectRepository, ConversationRepository, Mess
     }
 
     func allProviderAccounts() throws -> [ProviderAccountRecord] {
-        try context.fetch(FetchDescriptor<ProviderAccount>(sortBy: [SortDescriptor(\.displayName)]))
+        try fetch(FetchDescriptor<ProviderAccount>(sortBy: [SortDescriptor(\.displayName)]))
             .map(providerRecord)
     }
 
@@ -336,9 +336,7 @@ final class SwiftDataRepository: ProjectRepository, ConversationRepository, Mess
         model.stateRawValue = state.rawValue
         model.updatedAt = now()
         model.errorCode = errorCode
-        if [.completed, .failed, .cancelled].contains(state) {
-            model.completedAt = model.updatedAt
-        }
+        model.completedAt = [.completed, .failed, .cancelled].contains(state) ? model.updatedAt : nil
         try save()
         return agentRunRecord(model)
     }
@@ -356,17 +354,17 @@ final class SwiftDataRepository: ProjectRepository, ConversationRepository, Mess
     private func projectModel(id: UUID) throws -> VeyraProject? {
         var descriptor = FetchDescriptor<VeyraProject>(predicate: #Predicate { $0.id == id })
         descriptor.fetchLimit = 1
-        return try context.fetch(descriptor).first
+        return try fetch(descriptor).first
     }
 
     private func conversationModel(id: UUID) throws -> Conversation? {
         var descriptor = FetchDescriptor<Conversation>(predicate: #Predicate { $0.id == id })
         descriptor.fetchLimit = 1
-        return try context.fetch(descriptor).first
+        return try fetch(descriptor).first
     }
 
     private func messageModels(conversationID: UUID) throws -> [Message] {
-        try context.fetch(FetchDescriptor<Message>(
+        try fetch(FetchDescriptor<Message>(
             predicate: #Predicate { $0.conversation?.id == conversationID },
             sortBy: [SortDescriptor(\.sequence)]
         ))
@@ -375,19 +373,27 @@ final class SwiftDataRepository: ProjectRepository, ConversationRepository, Mess
     private func messageModel(id: UUID) throws -> Message? {
         var descriptor = FetchDescriptor<Message>(predicate: #Predicate { $0.id == id })
         descriptor.fetchLimit = 1
-        return try context.fetch(descriptor).first
+        return try fetch(descriptor).first
     }
 
     private func providerModel(id: UUID) throws -> ProviderAccount? {
         var descriptor = FetchDescriptor<ProviderAccount>(predicate: #Predicate { $0.id == id })
         descriptor.fetchLimit = 1
-        return try context.fetch(descriptor).first
+        return try fetch(descriptor).first
     }
 
     private func runModel(id: UUID) throws -> AgentRun? {
         var descriptor = FetchDescriptor<AgentRun>(predicate: #Predicate { $0.id == id })
         descriptor.fetchLimit = 1
-        return try context.fetch(descriptor).first
+        return try fetch(descriptor).first
+    }
+
+    private func fetch<Model: PersistentModel>(_ descriptor: FetchDescriptor<Model>) throws -> [Model] {
+        do {
+            return try context.fetch(descriptor)
+        } catch {
+            throw RepositoryError.persistenceFailed
+        }
     }
 
     private func save() throws {
@@ -496,6 +502,8 @@ enum AttachmentStoreError: Error, Equatable, LocalizedError, Sendable {
 }
 
 actor AttachmentFileStore {
+    static let writeOptions: Data.WritingOptions = [.atomic, .completeFileProtection]
+
     private let rootURL: URL
     private let fileManager: FileManager
 
@@ -542,7 +550,7 @@ actor AttachmentFileStore {
         do {
             let destination = try fileURL(for: id)
             try validateRegularFileIfPresent(at: destination)
-            try data.write(to: destination, options: [.atomic, .completeFileProtection])
+            try data.write(to: destination, options: Self.writeOptions)
             let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
             return StoredAttachment(
                 id: id,

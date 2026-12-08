@@ -140,7 +140,7 @@ jobs:
           python3 -c '
           import json
           data = json.load(open("build/test-results.json"))
-          results = [action.get("actionResult", {}) for action in data.get("actions", {}).get("_values", [])]
+          results = [action.get("actionResult", {}).get("metrics", {}) for action in data.get("actions", {}).get("_values", [])]
           counts = {key: sum(int(result.get(key, {}).get("_value", 0)) for result in results) for key in ["testsCount", "testsFailedCount", "testsSkippedCount"]}
           print(counts)
           if counts["testsCount"] <= 0 or counts["testsFailedCount"] != 0 or counts["testsSkippedCount"] != 0:

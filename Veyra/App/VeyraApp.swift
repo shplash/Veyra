@@ -9,7 +9,7 @@ struct VeyraApp: App {
         do {
             modelContainer = try VeyraPersistence.makeContainer()
         } catch {
-            fatalError("Unable to initialise VEYRA persistence: \(error.localizedDescription)")
+            fatalError("Unable to initialise VEYRA persistence.")
         }
     }
 

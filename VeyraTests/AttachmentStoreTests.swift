@@ -134,7 +134,16 @@ final class AttachmentStoreTests: XCTestCase {
         XCTAssertEqual(stored.sha256, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
     }
 
-    func testAttachmentAndDirectoryUseCompleteFileProtection() async throws {
+    func testCompleteFileProtectionPolicyIsRequested() async throws {
+        let store = try AttachmentFileStore(rootURL: rootURL, fileManager: ProtectionCheckingFileManager())
+        let stored = try await store.write(data: Data("protected".utf8))
+        let loaded = try await store.read(id: stored.id)
+
+        XCTAssertEqual(loaded, Data("protected".utf8))
+        XCTAssertEqual(AttachmentFileStore.writeOptions, [.atomic, .completeFileProtection])
+    }
+
+    func testFileProtectionMetadataReflectsPlatformSupport() async throws {
         let store = try AttachmentFileStore(rootURL: rootURL)
         let stored = try await store.write(data: Data("protected".utf8))
 
@@ -142,8 +151,23 @@ final class AttachmentStoreTests: XCTestCase {
             let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
             let protection = attributes[.protectionKey]
             let rawProtection = (protection as? FileProtectionType)?.rawValue ?? (protection as? String)
+#if targetEnvironment(simulator)
+            XCTAssertTrue(rawProtection == nil || rawProtection == FileProtectionType.complete.rawValue)
+#else
             XCTAssertEqual(rawProtection, FileProtectionType.complete.rawValue)
+#endif
         }
+    }
+
+    func testDefaultRootUsesApplicationSupport() async throws {
+        let store = try AttachmentFileStore()
+        let stored = try await store.write(data: Data("default-root".utf8))
+        let support = try FileManager.default.url(
+            for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: false
+        ).resolvingSymlinksInPath().standardizedFileURL
+        let expected = support.appendingPathComponent("VEYRA/Attachments").standardizedFileURL
+        XCTAssertEqual(stored.fileURL.deletingLastPathComponent().path, expected.path)
+        try await store.delete(id: stored.id)
     }
 
     func testNonFileRootIsRejected() throws {
@@ -323,6 +347,26 @@ final class AttachmentStoreTests: XCTestCase {
         for description in descriptions {
             XCTAssertFalse(description.contains("/"))
         }
+    }
+}
+
+private final class ProtectionCheckingFileManager: FileManager, @unchecked Sendable {
+    override func createDirectory(
+        at url: URL,
+        withIntermediateDirectories createIntermediates: Bool,
+        attributes: [FileAttributeKey: Any]? = nil
+    ) throws {
+        guard attributes?[.protectionKey] as? FileProtectionType == .complete else {
+            throw CocoaError(.fileWriteNoPermission)
+        }
+        try super.createDirectory(at: url, withIntermediateDirectories: createIntermediates, attributes: attributes)
+    }
+
+    override func setAttributes(_ attributes: [FileAttributeKey: Any], ofItemAtPath path: String) throws {
+        guard attributes[.protectionKey] as? FileProtectionType == .complete else {
+            throw CocoaError(.fileWriteNoPermission)
+        }
+        try super.setAttributes(attributes, ofItemAtPath: path)
     }
 }
 

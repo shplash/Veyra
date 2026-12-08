@@ -523,6 +523,39 @@ final class PersistenceTests: XCTestCase {
         XCTAssertEqual(try SwiftDataRepository(container: container).providerAccount(id: account.id), account)
     }
 
+    func testResumingStoredRunClearsCompletionMetadata() throws {
+        let (_, repository) = try makeStore()
+        let run = try repository.createAgentRun(conversationID: nil)
+        _ = try repository.transitionAgentRun(id: run.id, to: .failed, errorCode: "timeout")
+        let resumed = try repository.transitionAgentRun(id: run.id, to: .preparing, errorCode: nil)
+        XCTAssertNil(resumed.completedAt)
+        XCTAssertNil(resumed.errorCode)
+        XCTAssertEqual(resumed.state, .preparing)
+    }
+
+    func testFailedSaveRollsBackPendingRecords() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let url = directory.appendingPathComponent("read-only.store")
+        try autoreleasepool {
+            let container = try VeyraPersistence.makeContainer(storeURL: url)
+            _ = try SwiftDataRepository(container: container).createProject(name: "Existing", description: "")
+        }
+        let schema = Schema(versionedSchema: VeyraSchemaV2.self)
+        let container = try ModelContainer(
+            for: schema, migrationPlan: VeyraMigrationPlan.self,
+            configurations: [ModelConfiguration(schema: schema, url: url, allowsSave: false)]
+        )
+        let repository = SwiftDataRepository(container: container)
+        let sentinel = "synthetic-private-record-\(UUID().uuidString)"
+        XCTAssertThrowsError(try repository.createProject(name: sentinel, description: sentinel)) { error in
+            XCTAssertEqual(error as? RepositoryError, .persistenceFailed)
+            XCTAssertFalse(String(reflecting: error).contains(sentinel))
+            XCTAssertFalse(error.localizedDescription.contains(sentinel))
+        }
+        XCTAssertEqual(try repository.allProjects().map(\.name), ["Existing"])
+    }
+
     func testMalformedStoredProviderURLThrowsInvalidURL() throws {
         let (container, repository) = try makeStore()
         let context = ModelContext(container)
