@@ -496,8 +496,9 @@ final class SwiftDataRepository: ProjectRepository, ConversationRepository, Mess
     }
 
     func isCredentialReferenceInUse(_ reference: String) throws -> Bool {
+        let expectedReference: String? = reference
         var descriptor = FetchDescriptor<ProviderAccount>(
-            predicate: #Predicate { $0.credentialReference == Optional(reference) }
+            predicate: #Predicate { $0.credentialReference == expectedReference }
         )
         descriptor.fetchLimit = 1
         return try fetch(descriptor).first != nil

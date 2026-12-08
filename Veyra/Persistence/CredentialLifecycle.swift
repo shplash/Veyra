@@ -405,7 +405,7 @@ final class ProviderCredentialCoordinator: ProviderAccountManaging {
         guard let keychainError = error as? KeychainCredentialError else {
             return .secureStorageFailed
         }
-        switch keychainError {
+        return switch keychainError {
         case .interactionNotAllowed: .locked
         case .unavailable: .unavailable
         case .itemNotFound, .duplicateItem, .invalidData, .missingEntitlement, .unexpectedStatus(_):
