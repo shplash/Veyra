@@ -24,6 +24,17 @@
 - **Not verified:** any live provider request, streaming against a real endpoint, rendered chat UI, behaviour on a physical device other than the LiveContainer launch above, long-conversation performance, context-window limits (history is sent in full).
 - **Known limits:** no model discovery (the model is a free-text identifier), no connection test, no conversation rename/search/pin/export, no system prompt, no token usage display, no tool calls (a tool-call-only response is reported as unsupported).
 
+## Phase 2 completion batch — 9 December 2026 (commit `e6814c7`, CI NOT YET CONFIRMED)
+
+- **Status of evidence:** hosted run 48336551979 at `e6814c7` was cancelled while queued (no runner started it) and re-run; at the time of writing it had not completed. Treat everything below as implemented but UNVERIFIED until a run passes. The previous commit `05f31ab` passed 261 tests (run 48334090751).
+- **Model discovery:** `OpenAICompatibleAdapter.listModels()` calls `GET {base}/models` with the stored key. Body capped at 2 MB, at most 2,000 identifiers, each at most 200 characters with no control characters, duplicates removed, natural sort. Redirects are refused. Errors use the same safe messages as chat; response bodies are never surfaced.
+- **Connection test:** `testConnection()` runs the model listing and returns `ConnectionTestResult`. It proves reachability and that the key is accepted by `/models`; it does not prove chat access for any model.
+- **Chat UI:** a menu beside the model field refreshes the list, tests the connection and picks a model. The field stays free text, so providers without `/models` still work. A result that arrives after the user switched account is discarded.
+- **Conversations:** search (case and diacritic insensitive) and rename (whitespace collapsed, 120 characters). Deleting from a filtered list deletes the visible row.
+- **Tests added (not yet run in CI):** `ModelDiscoveryTests.swift` (adapter listing, limits, redirect, errors, cancellation; chat-model discovery and stale results; title and filter helpers).
+- **Independent review:** a Nemotron 3 Ultra review of this batch timed out before reporting; there are no findings from it. No independent review of this batch exists.
+- **Still not implemented:** favourites and default model, system prompt, usage display, context budgeting, non-streaming requests, retry policy, tool calls, conversation pinning or export.
+
 ## Phase 1 handover — credential lifecycle closure, 8 December 2026
 
 - **Repository:** `https://github.com/shplash/Veyra` (private); default branch `main`.
