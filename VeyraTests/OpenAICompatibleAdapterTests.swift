@@ -80,7 +80,7 @@ private final class MockStreamProtocol: URLProtocol, @unchecked Sendable {
         if let failure = script.failure {
             client?.urlProtocol(self, didFailWithError: failure)
         } else {
-            client?.urlProtocol(self, didFinishLoading: ())
+            client?.urlProtocolDidFinishLoading(self)
         }
     }
 
