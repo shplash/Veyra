@@ -49,6 +49,9 @@
 		A10000000000000000000019 /* AppBootstrap.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000019 /* AppBootstrap.swift */; };
 		A2000000000000000000000D /* AppBootstrapTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000000D /* AppBootstrapTests.swift */; };
 		A2000000000000000000000E /* ChatLifecycleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000000E /* ChatLifecycleTests.swift */; };
+		A2000000000000000000000F /* ModelDiscoveryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000000F /* ModelDiscoveryTests.swift */; };
+		A1000000000000000000001A /* ProviderModelDiscovering.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000001A /* ProviderModelDiscovering.swift */; };
+		A1000000000000000000001B /* ConversationFilter.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000001B /* ConversationFilter.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -106,6 +109,9 @@
 		B10000000000000000000019 /* AppBootstrap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppBootstrap.swift; sourceTree = "<group>"; };
 		B2000000000000000000000D /* AppBootstrapTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppBootstrapTests.swift; sourceTree = "<group>"; };
 		B2000000000000000000000E /* ChatLifecycleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatLifecycleTests.swift; sourceTree = "<group>"; };
+		B2000000000000000000000F /* ModelDiscoveryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelDiscoveryTests.swift; sourceTree = "<group>"; };
+		B1000000000000000000001A /* ProviderModelDiscovering.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProviderModelDiscovering.swift; sourceTree = "<group>"; };
+		B1000000000000000000001B /* ConversationFilter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationFilter.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -165,6 +171,7 @@
 				B2000000000000000000000A /* ServerSentEventsTests.swift */,
 				B2000000000000000000000B /* OpenAICompatibleAdapterTests.swift */,
 				B2000000000000000000000C /* ChatSessionModelTests.swift */,
+				B2000000000000000000000F /* ModelDiscoveryTests.swift */,
 				B2000000000000000000000E /* ChatLifecycleTests.swift */,
 				B2000000000000000000000D /* AppBootstrapTests.swift */,
 			);
@@ -194,6 +201,8 @@
 				B10000000000000000000001 /* VeyraApp.swift */,
 				B10000000000000000000002 /* AppSection.swift */,
 				B10000000000000000000019 /* AppBootstrap.swift */,
+				B1000000000000000000001B /* ConversationFilter.swift */,
+				B1000000000000000000001A /* ProviderModelDiscovering.swift */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -369,6 +378,8 @@
 				A10000000000000000000001 /* VeyraApp.swift in Sources */,
 				A10000000000000000000002 /* AppSection.swift in Sources */,
 				A10000000000000000000019 /* AppBootstrap.swift in Sources */,
+				A1000000000000000000001B /* ConversationFilter.swift in Sources */,
+				A1000000000000000000001A /* ProviderModelDiscovering.swift in Sources */,
 				A10000000000000000000004 /* AppearanceMode.swift in Sources */,
 				A10000000000000000000003 /* VeyraTheme.swift in Sources */,
 				A10000000000000000000007 /* AgentTask.swift in Sources */,
@@ -409,6 +420,7 @@
 				A20000000000000000000001 /* VeyraModelTests.swift in Sources */,
 				A2000000000000000000000B /* OpenAICompatibleAdapterTests.swift in Sources */,
 				A2000000000000000000000C /* ChatSessionModelTests.swift in Sources */,
+				A2000000000000000000000F /* ModelDiscoveryTests.swift in Sources */,
 				A2000000000000000000000E /* ChatLifecycleTests.swift in Sources */,
 				A2000000000000000000000D /* AppBootstrapTests.swift in Sources */,
 				A2000000000000000000000A /* ServerSentEventsTests.swift in Sources */,

@@ -58,6 +58,70 @@ struct OpenAICompatibleAdapter: Sendable {
         }
     }
 
+    /// Lists model identifiers from `GET {base}/models`. Bounded in size, never follows redirects.
+    func listModels() async throws -> [String] {
+        do {
+            let apiKey = try await loadAPIKey()
+            var request = URLRequest(url: baseURL.appendingPathComponent("models"))
+            request.httpMethod = "GET"
+            request.timeoutInterval = TimeInterval(timeout.duration.components.seconds)
+            request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+            request.setValue("application/json", forHTTPHeaderField: "Accept")
+            let (bytes, response) = try await session.bytes(for: request, delegate: RefuseRedirects())
+            guard let http = response as? HTTPURLResponse else {
+                throw ProviderError(kind: .malformedResponse, retryability: .unknown)
+            }
+            guard (200...299).contains(http.statusCode) else {
+                throw Self.error(forStatus: http.statusCode)
+            }
+            var data = Data()
+            for try await byte in bytes {
+                data.append(byte)
+                if data.count > Self.maxModelListBytes {
+                    throw ProviderError(kind: .malformedResponse, retryability: .notRetryable)
+                }
+            }
+            return try Self.decodeModelIdentifiers(data)
+        } catch {
+            throw Self.providerError(from: error)
+        }
+    }
+
+    func testConnection() async -> ConnectionTestResult {
+        let started = ContinuousClock.now
+        do {
+            _ = try await listModels()
+            let elapsed = ContinuousClock.now - started
+            let milliseconds = Int(elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000)
+            return .reachable(latencyMilliseconds: milliseconds, authenticated: true)
+        } catch {
+            return .rejected(kind: Self.providerError(from: error).kind)
+        }
+    }
+
+    static let maxModelListBytes = 2_000_000
+    static let maxModelCount = 2_000
+    static let maxModelIdentifierLength = 200
+
+    static func decodeModelIdentifiers(_ data: Data) throws -> [String] {
+        struct Entry: Decodable { let id: String? }
+        struct List: Decodable { let data: [Entry]? }
+        guard let list = try? JSONDecoder().decode(List.self, from: data), let entries = list.data else {
+            throw ProviderError(kind: .malformedResponse, retryability: .notRetryable)
+        }
+        var seen = Set<String>()
+        var result: [String] = []
+        for entry in entries {
+            guard let id = entry.id?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !id.isEmpty, id.count <= maxModelIdentifierLength,
+                  !id.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }),
+                  seen.insert(id).inserted else { continue }
+            result.append(id)
+            if result.count >= maxModelCount { break }
+        }
+        return result.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
+
     func urlRequest(for request: ChatCompletionRequest, apiKey: String) throws -> URLRequest {
         try validate(request)
         var urlRequest = URLRequest(url: baseURL.appendingPathComponent("chat").appendingPathComponent("completions"))

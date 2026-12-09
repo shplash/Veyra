@@ -6,6 +6,13 @@ struct ConversationsView: View {
     @Environment(ChatServices.self) private var services
     @Query(sort: \Conversation.updatedAt, order: .reverse) private var conversations: [Conversation]
     @State private var isCreatingConversation = false
+    @State private var searchText = ""
+    @State private var renaming: Conversation?
+    @State private var renameText = ""
+
+    private var filteredConversations: [Conversation] {
+        ConversationFilter.apply(searchText, to: conversations)
+    }
 
     var body: some View {
         NavigationStack {
@@ -23,7 +30,7 @@ struct ConversationsView: View {
                     }
                 } else {
                     List {
-                        ForEach(conversations) { conversation in
+                        ForEach(filteredConversations) { conversation in
                             NavigationLink(value: conversation.id) {
                                 VStack(alignment: .leading, spacing: VeyraTheme.Spacing.xSmall) {
                                     Text(conversation.title)
@@ -34,12 +41,33 @@ struct ConversationsView: View {
                                 }
                                 .padding(.vertical, VeyraTheme.Spacing.xSmall)
                             }
+                            .contextMenu {
+                                Button("Rename", systemImage: "pencil") {
+                                    renameText = conversation.title
+                                    renaming = conversation
+                                }
+                            }
                         }
                         .onDelete(perform: deleteConversations)
+
                     }
                 }
             }
             .navigationTitle("Chat")
+            .searchable(text: $searchText, prompt: "Search conversations")
+            .alert("Rename conversation", isPresented: Binding(
+                get: { renaming != nil },
+                set: { if !$0 { renaming = nil } }
+            )) {
+                TextField("Title", text: $renameText)
+                Button("Save") {
+                    if let target = renaming, let title = ConversationFilter.cleanTitle(renameText) {
+                        target.rename(to: title)
+                    }
+                    renaming = nil
+                }
+                Button("Cancel", role: .cancel) { renaming = nil }
+            }
             .navigationDestination(for: UUID.self) { id in
                 ConversationDetailView(conversationID: id)
             }
@@ -57,9 +85,10 @@ struct ConversationsView: View {
     }
 
     private func deleteConversations(at offsets: IndexSet) {
+        let visible = filteredConversations
         for index in offsets {
-            services.discardSession(for: conversations[index].id)
-            modelContext.delete(conversations[index])
+            services.discardSession(for: visible[index].id)
+            modelContext.delete(visible[index])
         }
     }
 }
@@ -170,8 +199,36 @@ private struct ChatComposer: View {
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .textFieldStyle(.roundedBorder)
+                Menu {
+                    Button("Refresh model list", systemImage: "arrow.clockwise") {
+                        Task { await model.refreshModels() }
+                    }
+                    Button("Test connection", systemImage: "network") {
+                        Task { await model.testConnection() }
+                    }
+                    if !model.availableModels.isEmpty {
+                        Divider()
+                        ForEach(model.availableModels, id: \.self) { name in
+                            Button(name) { model.modelIdentifier = name }
+                        }
+                    }
+                } label: {
+                    if model.isDiscoveringModels {
+                        ProgressView()
+                    } else {
+                        Image(systemName: "list.bullet")
+                    }
+                }
+                .disabled(!model.canDiscoverModels)
+                .accessibilityLabel("Models and connection")
             }
             .disabled(model.isStreaming)
+            if let message = model.discoveryMessage {
+                Text(message)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
 
             HStack(alignment: .bottom) {
                 TextField("Message", text: $model.draft, axis: .vertical)

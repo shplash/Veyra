@@ -72,7 +72,19 @@ final class ChatSessionModel {
     private(set) var phase: Phase = .idle
     private(set) var errorMessage: String?
     private(set) var noticeMessage: String?
-    var selectedAccountID: UUID?
+    private(set) var availableModels: [String] = []
+    private(set) var isDiscoveringModels = false
+    private(set) var discoveryMessage: String?
+    @ObservationIgnored private var discoveryGeneration = 0
+    var selectedAccountID: UUID? {
+        didSet {
+            guard oldValue != selectedAccountID else { return }
+            discoveryGeneration += 1
+            availableModels = []
+            discoveryMessage = nil
+            isDiscoveringModels = false
+        }
+    }
     var modelIdentifier = ""
     var draft = ""
 
@@ -151,6 +163,63 @@ final class ChatSessionModel {
     func regenerate() {
         guard canRegenerate, let last = messages.last, let selection = validatedSelection() else { return }
         beginStream(accountID: selection.accountID, model: selection.model, replacing: last.id)
+    }
+
+    var canDiscoverModels: Bool {
+        source is ProviderModelDiscovering && selectedAccountID != nil && !isDiscoveringModels
+    }
+
+    /// Loads model identifiers for the selected account. A result for an account that is no longer selected is dropped.
+    func refreshModels() async {
+        guard let discovering = source as? ProviderModelDiscovering,
+              let accountID = selectedAccountID,
+              accountChoices.first(where: { $0.id == accountID })?.isReady == true else {
+            discoveryMessage = "Choose an account that is ready to use first."
+            return
+        }
+        discoveryGeneration += 1
+        let generation = discoveryGeneration
+        isDiscoveringModels = true
+        discoveryMessage = nil
+        defer { if generation == discoveryGeneration { isDiscoveringModels = false } }
+        do {
+            let models = try await discovering.discoverModels(accountID: accountID)
+            guard generation == discoveryGeneration else { return }
+            availableModels = models
+            discoveryMessage = models.isEmpty
+                ? "The provider returned no models. Enter an identifier by hand."
+                : "\(models.count) models available."
+        } catch {
+            guard generation == discoveryGeneration else { return }
+            availableModels = []
+            discoveryMessage = Self.message(for: error)
+        }
+    }
+
+    func testConnection() async {
+        guard let discovering = source as? ProviderModelDiscovering,
+              let accountID = selectedAccountID,
+              accountChoices.first(where: { $0.id == accountID })?.isReady == true else {
+            discoveryMessage = "Choose an account that is ready to use first."
+            return
+        }
+        discoveryGeneration += 1
+        let generation = discoveryGeneration
+        isDiscoveringModels = true
+        defer { if generation == discoveryGeneration { isDiscoveringModels = false } }
+        do {
+            let result = try await discovering.testConnection(accountID: accountID)
+            guard generation == discoveryGeneration else { return }
+            switch result {
+            case let .reachable(latency, _):
+                discoveryMessage = "Connection works (\(latency) ms)."
+            case let .rejected(kind):
+                discoveryMessage = kind.safeMessage
+            }
+        } catch {
+            guard generation == discoveryGeneration else { return }
+            discoveryMessage = Self.message(for: error)
+        }
     }
 
     func stop() {
