@@ -3,6 +3,7 @@ import SwiftUI
 
 struct ConversationsView: View {
     @Environment(\.modelContext) private var modelContext
+    @Environment(ChatServices.self) private var services
     @Query(sort: \Conversation.updatedAt, order: .reverse) private var conversations: [Conversation]
     @State private var isCreatingConversation = false
 
@@ -57,6 +58,7 @@ struct ConversationsView: View {
 
     private func deleteConversations(at offsets: IndexSet) {
         for index in offsets {
+            services.discardSession(for: conversations[index].id)
             modelContext.delete(conversations[index])
         }
     }
@@ -88,14 +90,7 @@ private struct ConversationDetailView: View {
             }
         }
         .task(id: conversationID) {
-            guard model == nil else { return }
-            let created = ChatSessionModel(
-                conversationID: conversationID,
-                store: services.messageStore,
-                source: services.streamSource
-            )
-            created.load()
-            model = created
+            model = services.session(for: conversationID)
         }
     }
 }
@@ -190,6 +185,11 @@ private struct ChatComposer: View {
                 } else {
                     if model.canRetry {
                         Button("Retry", systemImage: "arrow.clockwise") { model.retry() }
+                            .labelStyle(.iconOnly)
+                            .font(.title2)
+                    }
+                    if model.canRegenerate {
+                        Button("Regenerate", systemImage: "arrow.triangle.2.circlepath") { model.regenerate() }
                             .labelStyle(.iconOnly)
                             .font(.title2)
                     }

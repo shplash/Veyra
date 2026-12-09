@@ -56,6 +56,11 @@ final class ChatSessionModel {
 
     @ObservationIgnored private let store: any MessageRepository
     @ObservationIgnored private let source: any ChatStreamSource
+    @ObservationIgnored private let selectionStore: (any ConversationModelSelectionRepository)?
+    @ObservationIgnored private let stallTimeout: Duration
+    @ObservationIgnored private var watchdog: Task<Void, Never>?
+    @ObservationIgnored private var lastActivity = ContinuousClock.now
+    @ObservationIgnored private var replacingMessageID: UUID?
     @ObservationIgnored private var activeToken: UUID?
     @ObservationIgnored private var streamTask: Task<Void, Never>?
     @ObservationIgnored private var finishReason: ProviderFinishReason?
@@ -71,10 +76,18 @@ final class ChatSessionModel {
     var modelIdentifier = ""
     var draft = ""
 
-    init(conversationID: UUID, store: any MessageRepository, source: any ChatStreamSource) {
+    init(
+        conversationID: UUID,
+        store: any MessageRepository,
+        source: any ChatStreamSource,
+        selectionStore: (any ConversationModelSelectionRepository)? = nil,
+        stallTimeout: Duration = .seconds(120)
+    ) {
         self.conversationID = conversationID
         self.store = store
         self.source = source
+        self.selectionStore = selectionStore
+        self.stallTimeout = stallTimeout
     }
 
     var isStreaming: Bool { phase == .streaming }
@@ -87,6 +100,10 @@ final class ChatSessionModel {
         !isStreaming && messages.last?.role == .user
     }
 
+    var canRegenerate: Bool {
+        !isStreaming && messages.last?.role == .assistant
+    }
+
     func load() {
         refreshMessages()
         do {
@@ -97,6 +114,12 @@ final class ChatSessionModel {
             return
         }
         if let selectedAccountID, accountChoices.contains(where: { $0.id == selectedAccountID }) {
+            return
+        }
+        if let saved = try? selectionStore?.conversationModelChoice(conversationID: conversationID),
+           accountChoices.contains(where: { $0.id == saved.accountID }) {
+            selectedAccountID = saved.accountID
+            if modelIdentifier.isEmpty { modelIdentifier = saved.modelIdentifier }
             return
         }
         let ready = accountChoices.filter(\.isReady)
@@ -124,14 +147,21 @@ final class ChatSessionModel {
         beginStream(accountID: selection.accountID, model: selection.model)
     }
 
+    /// Replaces the last assistant reply. The old reply is kept until a new one has been saved.
+    func regenerate() {
+        guard canRegenerate, let last = messages.last, let selection = validatedSelection() else { return }
+        beginStream(accountID: selection.accountID, model: selection.model, replacing: last.id)
+    }
+
     func stop() {
         guard activeToken != nil else { return }
         let text = streamingText
         let task = streamTask
+        let replacing = replacingMessageID
         endStream()
         task?.cancel()
         guard !text.isEmpty else { return }
-        if persistAssistant(text) {
+        if persistAssistant(text, replacing: replacing) {
             noticeMessage = "Stopped. The partial response was kept."
         }
     }
@@ -164,8 +194,8 @@ final class ChatSessionModel {
         return (accountID, model)
     }
 
-    private func beginStream(accountID: UUID, model: String) {
-        let history = messages.compactMap { record -> ProviderChatMessage? in
+    private func beginStream(accountID: UUID, model: String, replacing: UUID? = nil) {
+        let history = messages.filter { $0.id != replacing }.compactMap { record -> ProviderChatMessage? in
             guard record.kind == .text else { return nil }
             switch record.role {
             case .system: return ProviderChatMessage(role: .system, text: record.body)
@@ -185,8 +215,16 @@ final class ChatSessionModel {
             return
         }
 
+        try? selectionStore?.setConversationModelChoice(
+            conversationID: conversationID,
+            accountID: accountID,
+            modelIdentifier: model
+        )
         let token = UUID()
         activeToken = token
+        replacingMessageID = replacing
+        lastActivity = ContinuousClock.now
+        startWatchdog(token: token)
         phase = .streaming
         streamingText = ""
         finishReason = nil
@@ -204,8 +242,35 @@ final class ChatSessionModel {
         }
     }
 
+    private func startWatchdog(token: UUID) {
+        watchdog?.cancel()
+        watchdog = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let deadline = self?.watchdogDeadline(token: token) else { return }
+                if ContinuousClock.now >= deadline {
+                    self?.stall(token: token)
+                    return
+                }
+                try? await Task.sleep(until: deadline, tolerance: nil, clock: .continuous)
+            }
+        }
+    }
+
+    private func watchdogDeadline(token: UUID) -> ContinuousClock.Instant? {
+        guard token == activeToken else { return nil }
+        return lastActivity + stallTimeout
+    }
+
+    private func stall(token: UUID) {
+        guard token == activeToken else { return }
+        let task = streamTask
+        finish(token: token, failure: ProviderError(kind: .timeout, retryability: .retryable))
+        task?.cancel()
+    }
+
     private func receive(_ event: ProviderStreamEvent, token: UUID) {
         guard token == activeToken else { return }
+        lastActivity = ContinuousClock.now
         switch event {
         case let .textDelta(text):
             streamingText += text
@@ -223,10 +288,11 @@ final class ChatSessionModel {
         let text = streamingText
         let reason = finishReason
         let toolCall = sawToolCall
+        let replacing = replacingMessageID
         endStream()
 
         if let failure {
-            if !text.isEmpty, !persistAssistant(text) { return }
+            if !text.isEmpty, !persistAssistant(text, replacing: replacing) { return }
             if (failure as? ProviderError)?.kind == .cancelled {
                 if !text.isEmpty { noticeMessage = "The response was interrupted. The partial response was kept." }
                 return
@@ -241,7 +307,7 @@ final class ChatSessionModel {
             errorMessage = error.errorDescription
             return
         }
-        guard persistAssistant(text) else { return }
+        guard persistAssistant(text, replacing: replacing) else { return }
         switch reason {
         case .length:
             noticeMessage = "The response was cut off by the model's length limit."
@@ -253,6 +319,9 @@ final class ChatSessionModel {
     }
 
     private func endStream() {
+        watchdog?.cancel()
+        watchdog = nil
+        replacingMessageID = nil
         activeToken = nil
         streamTask = nil
         phase = .idle
@@ -261,9 +330,14 @@ final class ChatSessionModel {
         sawToolCall = false
     }
 
-    private func persistAssistant(_ text: String) -> Bool {
+    private func persistAssistant(_ text: String, replacing: UUID? = nil) -> Bool {
         do {
             _ = try store.appendMessage(conversationID: conversationID, role: .assistant, kind: .text, body: text)
+            if let replacing {
+                do { try store.deleteMessage(id: replacing) } catch {
+                    errorMessage = ChatError.saveFailed.errorDescription
+                }
+            }
             refreshMessages()
             return true
         } catch {

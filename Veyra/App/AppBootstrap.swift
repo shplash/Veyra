@@ -133,7 +133,8 @@ enum AppBootstrap {
                 accountsModel: ProviderAccountsModel(service: coordinator),
                 chatServices: ChatServices(
                     messageStore: SwiftDataRepository(container: container),
-                    streamSource: source
+                    streamSource: source,
+                    selectionStore: SwiftDataRepository(container: container)
                 )
             ))
         } catch {
