@@ -213,6 +213,7 @@ enum Retryability: String, Equatable, Codable, Sendable {
 }
 
 enum ProviderErrorKind: String, Equatable, Codable, Sendable {
+    case credentialUnavailable
     case authentication
     case authorisation
     case invalidRequest
@@ -227,6 +228,7 @@ enum ProviderErrorKind: String, Equatable, Codable, Sendable {
 
     var safeMessage: String {
         switch self {
+        case .credentialUnavailable: "The provider credential is unavailable."
         case .authentication: "The provider rejected the credential."
         case .authorisation: "The provider denied access."
         case .invalidRequest: "The provider could not accept the request."
