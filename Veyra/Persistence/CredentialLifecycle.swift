@@ -29,6 +29,7 @@ protocol CredentialLifecycleMetadataStore: AnyObject {
         orphanCleanupID: UUID
     ) throws -> ProviderAccountRecord
     func commitCredentialRemoval(accountID: UUID, oldReference: String) throws -> ProviderAccountRecord
+    func commitAccountDetailsUpdate(accountID: UUID, displayName: String, baseURL: URL?) throws -> ProviderAccountRecord
     func commitCredentialAccountDeletion(accountID: UUID, oldReference: String?) throws
     func pendingCredentialCleanups() throws -> [PendingCredentialCleanup]
     func isCredentialReferenceInUse(_ reference: String) throws -> Bool
@@ -75,6 +76,7 @@ struct CredentialCleanupReport: Equatable, Sendable {
 enum CredentialLifecycleError: Error, LocalizedError, Equatable, Sendable {
     case busy
     case invalidAccount
+    case hostChangeRequiresCredentialRemoval
     case emptyCredential
     case persistenceFailed
     case locked
@@ -87,6 +89,8 @@ enum CredentialLifecycleError: Error, LocalizedError, Equatable, Sendable {
             "Another credential operation is already in progress."
         case .invalidAccount:
             "The provider account is no longer available."
+        case .hostChangeRequiresCredentialRemoval:
+            "Changing the provider host requires removing its credential first, so the credential is never sent to a new host."
         case .emptyCredential:
             "Enter a credential before saving."
         case .persistenceFailed:
@@ -107,6 +111,7 @@ protocol ProviderAccountManaging: AnyObject {
     func addAccount(configuration: ProviderAccountConfiguration, secret: Data) async throws -> CredentialMutationResult
     func replaceCredential(accountID: UUID, secret: Data) async throws -> CredentialMutationResult
     func removeCredential(accountID: UUID) async throws -> CredentialMutationResult
+    func updateAccountDetails(accountID: UUID, configuration: ProviderAccountConfiguration) async throws -> CredentialMutationResult
     func deleteAccount(accountID: UUID) async throws -> CredentialMutationResult
     func recoverPendingCleanup() async throws -> CredentialCleanupReport
 }
@@ -271,6 +276,38 @@ final class ProviderCredentialCoordinator: ProviderAccountManaging {
         }
         do {
             _ = try metadata.commitCredentialRemoval(accountID: accountID, oldReference: oldReference)
+        } catch {
+            throw mapMetadataError(error)
+        }
+        return await finishMutation()
+    }
+
+    func updateAccountDetails(
+        accountID: UUID,
+        configuration: ProviderAccountConfiguration
+    ) async throws -> CredentialMutationResult {
+        try beginOperation()
+        defer { operationInProgress = false }
+        let account: ProviderAccountRecord
+        do {
+            guard let stored = try metadata.credentialAccount(id: accountID),
+                  stored.providerIdentifier == configuration.provider.rawValue else {
+                throw CredentialLifecycleStoreError.invalidAccount
+            }
+            account = stored
+        } catch {
+            throw mapMetadataError(error)
+        }
+        if account.credentialReference != nil,
+           !CustomProviderURL.sameOrigin(account.baseURL, configuration.baseURL) {
+            throw CredentialLifecycleError.hostChangeRequiresCredentialRemoval
+        }
+        do {
+            _ = try metadata.commitAccountDetailsUpdate(
+                accountID: accountID,
+                displayName: configuration.displayName,
+                baseURL: configuration.baseURL
+            )
         } catch {
             throw mapMetadataError(error)
         }

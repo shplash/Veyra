@@ -67,6 +67,7 @@ struct ProviderAccountsView: View {
                     ForEach(model.accounts) { account in
                         ProviderAccountRow(
                             account: account,
+                            onEdit: { model.beginEditingDetails(accountID: account.id) },
                             onReplace: { model.beginReplacingCredential(accountID: account.id) },
                             onRemove: {
                                 pendingDestructiveAction = .removeCredential(accountID: account.id, accountName: account.displayName)
@@ -137,6 +138,7 @@ struct ProviderAccountsView: View {
 
 private struct ProviderAccountRow: View {
     let account: ProviderAccountSummary
+    let onEdit: () -> Void
     let onReplace: () -> Void
     let onRemove: () -> Void
     let onDelete: () -> Void
@@ -169,6 +171,7 @@ private struct ProviderAccountRow: View {
             }
             Spacer(minLength: 8)
             Menu {
+                Button("Edit details", systemImage: "pencil", action: onEdit)
                 Button("Replace credential", systemImage: "key.horizontal", action: onReplace)
                 Button(role: .destructive, action: onRemove) {
                     Label("Remove credential", systemImage: "key.slash")
@@ -201,6 +204,21 @@ private struct ProviderAccountEditorView: View {
                         LabeledContent("Name", value: model.accountName)
                         LabeledContent("Provider", value: model.providerIdentifier)
                     }
+                } else if model.isEditingDetails {
+                    Section("Account details") {
+                        TextField("Account name", text: $model.accountName)
+                            .textInputAutocapitalization(.words)
+                            .autocorrectionDisabled()
+                        LabeledContent("Provider", value: model.providerIdentifier)
+                        TextField("Base URL (optional)", text: $model.baseURLText)
+                            .keyboardType(.URL)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .textContentType(nil)
+                        Text("Use an HTTPS URL without credentials, a query, or a fragment. To point an account at a different host, remove its credential first.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
                 } else {
                     Section("Account details") {
                         TextField("Account name", text: $model.accountName)
@@ -221,15 +239,17 @@ private struct ProviderAccountEditorView: View {
                     }
                 }
 
-                Section(model.isReplacingCredential ? "New credential" : "Credential") {
-                    SecureField("Credential", text: $model.secretEntry)
-                        .textContentType(nil)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .privacySensitive()
-                    Text("The credential is never shown after submission. Provider requests are not made here.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+                if !model.isEditingDetails {
+                    Section(model.isReplacingCredential ? "New credential" : "Credential") {
+                        SecureField("Credential", text: $model.secretEntry)
+                            .textContentType(nil)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .privacySensitive()
+                        Text("The credential is never shown after submission. Provider requests are not made here.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
                 }
 
                 if let errorMessage = model.editorErrorMessage {
@@ -239,7 +259,9 @@ private struct ProviderAccountEditorView: View {
                     }
                 }
             }
-            .navigationTitle(model.isReplacingCredential ? "Replace credential" : "Add account")
+            .navigationTitle(
+                model.isReplacingCredential ? "Replace credential" : (model.isEditingDetails ? "Edit details" : "Add account")
+            )
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

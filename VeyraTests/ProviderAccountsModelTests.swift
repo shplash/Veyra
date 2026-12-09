@@ -339,6 +339,108 @@ final class ProviderAccountsModelTests: XCTestCase {
         XCTAssertEqual(model.secretEntry, "")
     }
 
+    func testEditingDetailsPrefillsFieldsAndNeverRequestsACredential() async {
+        let service = ProviderAccountManagingFake()
+        let account = summary(state: .configured)
+        service.accountSummaries = [account]
+        let model = ProviderAccountsModel(service: service)
+        await model.load()
+
+        model.beginEditingDetails(accountID: account.id)
+
+        XCTAssertTrue(model.isEditorPresented)
+        XCTAssertTrue(model.isEditingDetails)
+        XCTAssertFalse(model.isReplacingCredential)
+        XCTAssertEqual(model.accountName, "Test account")
+        XCTAssertEqual(model.providerIdentifier, "openai-compatible")
+        XCTAssertEqual(model.baseURLText, "https://api.example.test/v1")
+        XCTAssertTrue(model.secretEntry.isEmpty)
+    }
+
+    func testSavingDetailsSendsOnlyConfigurationAndNoSecret() async throws {
+        let service = ProviderAccountManagingFake()
+        let account = summary(state: .configured)
+        service.accountSummaries = [account]
+        let model = ProviderAccountsModel(service: service)
+        await model.load()
+        model.beginEditingDetails(accountID: account.id)
+        model.accountName = "  Renamed  "
+        model.baseURLText = " https://api.example.test/v2 "
+        model.secretEntry = "synthetic-should-not-be-used"
+
+        await model.saveEditor()
+
+        XCTAssertEqual(service.updateCallCount, 1)
+        XCTAssertEqual(service.updatedAccountID, account.id)
+        XCTAssertEqual(service.updatedConfiguration?.displayName, "Renamed")
+        XCTAssertEqual(service.updatedConfiguration?.baseURL?.absoluteString, "https://api.example.test/v2")
+        XCTAssertEqual(service.addCallCount, 0)
+        XCTAssertEqual(service.replaceCallCount, 0)
+        XCTAssertFalse(model.isEditorPresented)
+        XCTAssertEqual(model.successMessage, "Account details updated.")
+    }
+
+    func testInvalidDetailsAreRejectedBeforeReachingTheService() async {
+        let service = ProviderAccountManagingFake()
+        let account = summary(state: .configured)
+        service.accountSummaries = [account]
+        let model = ProviderAccountsModel(service: service)
+        await model.load()
+
+        for (name, url, expected) in [
+            ("   ", "https://api.example.test/v1", "The provider account name cannot be empty."),
+            ("Name", "http://api.example.test/v1", "The provider URL must use HTTPS."),
+            ("Name", "https://user:pw@api.example.test/v1", "The provider URL cannot contain credentials."),
+            ("Name", "https://api.example.test/v1?x=1", "The provider URL must include a valid host.")
+        ] {
+            model.beginEditingDetails(accountID: account.id)
+            model.accountName = name
+            model.baseURLText = url
+
+            await model.saveEditor()
+
+            XCTAssertEqual(model.editorErrorMessage, expected, url)
+            XCTAssertTrue(model.isEditorPresented)
+        }
+        XCTAssertEqual(service.updateCallCount, 0)
+    }
+
+    func testHostChangeRefusalIsShownInTheEditorAndKeepsItOpen() async {
+        let service = ProviderAccountManagingFake()
+        let account = summary(state: .configured)
+        service.accountSummaries = [account]
+        service.updateError = CredentialLifecycleError.hostChangeRequiresCredentialRemoval
+        let model = ProviderAccountsModel(service: service)
+        await model.load()
+        model.beginEditingDetails(accountID: account.id)
+        model.baseURLText = "https://other.example.test/v1"
+
+        await model.saveEditor()
+
+        XCTAssertEqual(model.editorErrorMessage, CredentialLifecycleError.hostChangeRequiresCredentialRemoval.localizedDescription)
+        XCTAssertTrue(model.isEditorPresented)
+        XCTAssertNil(model.errorMessage)
+    }
+
+    func testDetailsModeDoesNotLeakIntoALaterAddOrReplace() async {
+        let service = ProviderAccountManagingFake()
+        let account = summary(state: .configured)
+        service.accountSummaries = [account]
+        let model = ProviderAccountsModel(service: service)
+        await model.load()
+        model.beginEditingDetails(accountID: account.id)
+        model.cancelEditor()
+
+        model.beginAddingAccount()
+        XCTAssertFalse(model.isEditingDetails)
+        model.cancelEditor()
+        model.beginEditingDetails(accountID: account.id)
+        model.beginReplacingCredential(accountID: account.id)
+
+        XCTAssertFalse(model.isEditingDetails)
+        XCTAssertTrue(model.isReplacingCredential)
+    }
+
     private func summary(state: ProviderCredentialState) -> ProviderAccountSummary {
         ProviderAccountSummary(
             id: UUID(),
@@ -364,11 +466,16 @@ private final class ProviderAccountManagingFake: ProviderAccountManaging {
     var replaceError: Error?
     var removeError: Error?
     var deleteError: Error?
+    var updateError: Error?
     var recoveryError: Error?
     var addResult = CredentialMutationResult(cleanupPending: false)
     var replaceResult = CredentialMutationResult(cleanupPending: false)
     var removeResult = CredentialMutationResult(cleanupPending: false)
     var deleteResult = CredentialMutationResult(cleanupPending: false)
+    var updateResult = CredentialMutationResult(cleanupPending: false)
+    var updateCallCount = 0
+    var updatedAccountID: UUID?
+    var updatedConfiguration: ProviderAccountConfiguration?
     var cleanupReport = CredentialCleanupReport(remainingCount: 0)
     var addCallCount = 0
     var replaceCallCount = 0
@@ -427,6 +534,14 @@ private final class ProviderAccountManagingFake: ProviderAccountManaging {
         removedAccountID = accountID
         if let removeError { throw removeError }
         return removeResult
+    }
+
+    func updateAccountDetails(accountID: UUID, configuration: ProviderAccountConfiguration) async throws -> CredentialMutationResult {
+        updateCallCount += 1
+        updatedAccountID = accountID
+        updatedConfiguration = configuration
+        if let updateError { throw updateError }
+        return updateResult
     }
 
     func deleteAccount(accountID: UUID) async throws -> CredentialMutationResult {

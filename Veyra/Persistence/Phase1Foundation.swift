@@ -464,6 +464,35 @@ final class SwiftDataRepository: ProjectRepository, ConversationRepository, Mess
         }
     }
 
+    func commitAccountDetailsUpdate(accountID: UUID, displayName: String, baseURL: URL?) throws -> ProviderAccountRecord {
+        guard let model = try providerModel(id: accountID) else {
+            throw CredentialLifecycleStoreError.invalidAccount
+        }
+        _ = try providerRecord(model)
+        let trimmedName = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty else {
+            throw CredentialLifecycleStoreError.invalidAccount
+        }
+        if let baseURL {
+            do {
+                try CustomProviderURL.validate(baseURL)
+            } catch {
+                throw CredentialLifecycleStoreError.invalidAccount
+            }
+        }
+        model.displayName = trimmedName
+        model.baseURLString = baseURL?.absoluteString
+        model.updatedAt = now()
+        do {
+            try saveCredentialLifecycle()
+            return try providerRecord(model)
+        } catch let error as CredentialLifecycleStoreError {
+            throw error
+        } catch {
+            throw CredentialLifecycleStoreError.persistenceFailed
+        }
+    }
+
     func commitCredentialAccountDeletion(accountID: UUID, oldReference: String?) throws {
         guard let model = try providerModel(id: accountID) else {
             throw CredentialLifecycleStoreError.invalidAccount

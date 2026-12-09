@@ -83,6 +83,26 @@ enum CustomProviderURL {
     }
 }
 
+extension CustomProviderURL {
+    static func sameOrigin(_ lhs: URL?, _ rhs: URL?) -> Bool {
+        switch (lhs, rhs) {
+        case (nil, nil):
+            return true
+        case let (lhs?, rhs?):
+            return origin(of: lhs) == origin(of: rhs)
+        default:
+            return false
+        }
+    }
+
+    private static func origin(of url: URL) -> String {
+        let scheme = url.scheme?.lowercased() ?? ""
+        let host = url.host?.lowercased() ?? ""
+        let port = url.port ?? (scheme == "https" ? 443 : 80)
+        return "\(scheme)://\(host):\(port)"
+    }
+}
+
 enum CatalogueProvenance: Equatable, Codable, Sendable {
     case providerAPI(retrievedAt: Date)
     case verifiedDocumentation(sourceURL: URL, verifiedAt: Date)
