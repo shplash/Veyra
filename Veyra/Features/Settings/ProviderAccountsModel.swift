@@ -229,6 +229,7 @@ final class ProviderAccountsModel: CustomStringConvertible, CustomDebugStringCon
         }
     }
 
+    @discardableResult
     private func performMutation(
         successMessage: String,
         operation: @MainActor () async throws -> CredentialMutationResult

@@ -162,6 +162,68 @@ final class CredentialLifecycleTests: XCTestCase {
         XCTAssertEqual(deleteCount, 0)
     }
 
+    func testDrainContinuesPastOneFailingDeleteAndResumes() async throws {
+        let metadata = CredentialLifecycleMetadataFake()
+        let keychain = FakeCredentialStore()
+        let first = "77777777-7777-4777-8777-777777777771"
+        let failing = "77777777-7777-4777-8777-777777777772"
+        let third = "77777777-7777-4777-8777-777777777773"
+        for reference in [first, failing, third] {
+            _ = try metadata.enqueueCredentialCleanup(reference: reference)
+            await keychain.seed(Data("synthetic-multi-\(reference)".utf8), reference: reference)
+        }
+        await keychain.setDeleteError(.interactionNotAllowed, onlyFor: [failing])
+        let coordinator = ProviderCredentialCoordinator(metadata: metadata, keychain: keychain)
+
+        do {
+            _ = try await coordinator.recoverPendingCleanup()
+            XCTFail("Expected locked cleanup failure")
+        } catch {
+            XCTAssertEqual(error as? CredentialLifecycleError, .locked)
+        }
+
+        let firstSecret = await keychain.secret(for: first)
+        let failingSecret = await keychain.secret(for: failing)
+        let thirdSecret = await keychain.secret(for: third)
+        XCTAssertNil(firstSecret)
+        XCTAssertNotNil(failingSecret)
+        XCTAssertNil(thirdSecret)
+        XCTAssertEqual(metadata.pending.values.map(\.credentialReference), [failing])
+
+        await keychain.clearDeleteError()
+        let report = try await coordinator.recoverPendingCleanup()
+
+        XCTAssertEqual(report.remainingCount, 0)
+        XCTAssertTrue(metadata.pending.isEmpty)
+        let resumedSecret = await keychain.secret(for: failing)
+        XCTAssertNil(resumedSecret)
+    }
+
+    func testDiskBackedLiveReferenceWithPendingCleanupSurvivesReopen() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("veyra.store")
+        let keychain = FakeCredentialStore()
+        let (accountID, reference) = try await createDiskBackedAccount(storeURL: storeURL, keychain: keychain)
+        try persistCleanupRecord(storeURL: storeURL, reference: reference)
+
+        let reopenedContainer = try VeyraPersistence.makeContainer(storeURL: storeURL)
+        let reopenedRepository = SwiftDataRepository(container: reopenedContainer)
+        XCTAssertEqual(try reopenedRepository.pendingCredentialCleanups().map(\.credentialReference), [reference])
+        let coordinator = ProviderCredentialCoordinator(metadata: reopenedRepository, keychain: keychain)
+
+        let report = try await coordinator.recoverPendingCleanup()
+
+        XCTAssertEqual(report.remainingCount, 0)
+        XCTAssertTrue(try reopenedRepository.pendingCredentialCleanups().isEmpty)
+        XCTAssertEqual(try reopenedRepository.credentialAccount(id: accountID)?.credentialReference, reference)
+        let preservedSecret = await keychain.secret(for: reference)
+        XCTAssertEqual(preservedSecret, Data("synthetic-disk-account".utf8))
+        let deleteCount = await keychain.deleteCallCount()
+        XCTAssertEqual(deleteCount, 0)
+    }
+
     func testRemovingAccountWithSharedLegacyReferencePreservesOtherAccountCredential() async throws {
         let metadata = CredentialLifecycleMetadataFake()
         let reference = "44444444-4444-4444-8444-444444444444"
@@ -494,8 +556,16 @@ final class CredentialLifecycleTests: XCTestCase {
 
         XCTAssertFalse(rendered.contains(reference))
         XCTAssertFalse(rendered.contains(String(decoding: secret, as: UTF8.self)))
-        XCTAssertFalse(CredentialLifecycleError.secureStorageFailed.localizedDescription.contains(reference))
-        XCTAssertFalse(CredentialLifecycleError.secureStorageFailed.localizedDescription.contains(String(decoding: secret, as: UTF8.self)))
+
+        await keychain.setCreateError(.interactionNotAllowed)
+        do {
+            _ = try await coordinator.replaceCredential(accountID: account.id, secret: secret)
+            XCTFail("Expected locked failure")
+        } catch {
+            let message = String(describing: error) + String(reflecting: error) + error.localizedDescription
+            XCTAssertFalse(message.contains(reference))
+            XCTAssertFalse(message.contains(String(decoding: secret, as: UTF8.self)))
+        }
     }
 
     func testMalformedExistingAccountDoesNotMutatePersistedState() async throws {
@@ -905,6 +975,7 @@ private actor FakeCredentialStore: KeychainCredentialStoreProtocol {
     private var items: [String: Data] = [:]
     private var createError: KeychainCredentialError?
     private var deleteError: KeychainCredentialError?
+    private var deleteErrorReferences: Set<String> = []
     private var createCount = 0
     private var deleteCount = 0
     private var suspendCreate = false
@@ -935,7 +1006,9 @@ private actor FakeCredentialStore: KeychainCredentialStoreProtocol {
 
     func deleteIfPresent(reference: CredentialReference) throws {
         deleteCount += 1
-        if let deleteError { throw deleteError }
+        if let deleteError, deleteErrorReferences.isEmpty || deleteErrorReferences.contains(reference.rawValue) {
+            throw deleteError
+        }
         items.removeValue(forKey: reference.rawValue)
     }
 
@@ -979,11 +1052,13 @@ private actor FakeCredentialStore: KeychainCredentialStoreProtocol {
         createError = nil
     }
 
-    func setDeleteError(_ error: KeychainCredentialError) {
+    func setDeleteError(_ error: KeychainCredentialError, onlyFor references: Set<String> = []) {
         deleteError = error
+        deleteErrorReferences = references
     }
 
     func clearDeleteError() {
         deleteError = nil
+        deleteErrorReferences = []
     }
 }
