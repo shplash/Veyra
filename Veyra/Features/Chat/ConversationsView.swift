@@ -65,6 +65,8 @@ struct ConversationsView: View {
 private struct ConversationDetailView: View {
     let conversationID: UUID
     @Query private var matchingConversations: [Conversation]
+    @Environment(ChatServices.self) private var services
+    @State private var model: ChatSessionModel?
 
     init(conversationID: UUID) {
         self.conversationID = conversationID
@@ -74,17 +76,134 @@ private struct ConversationDetailView: View {
     var body: some View {
         Group {
             if let conversation = matchingConversations.first {
-                ContentUnavailableView {
-                    Label(conversation.title, systemImage: "message")
-                } description: {
-                    Text("This conversation is stored locally. Messaging is unavailable until provider streaming and secure credential storage are implemented.")
+                if let model {
+                    ChatTranscriptView(model: model)
+                        .navigationTitle(conversation.title)
+                        .navigationBarTitleDisplayMode(.inline)
+                } else {
+                    ProgressView()
                 }
-                .navigationTitle(conversation.title)
-                .navigationBarTitleDisplayMode(.inline)
             } else {
                 ContentUnavailableView("Conversation unavailable", systemImage: "exclamationmark.bubble")
             }
         }
+        .task(id: conversationID) {
+            guard model == nil else { return }
+            let created = ChatSessionModel(
+                conversationID: conversationID,
+                store: services.messageStore,
+                source: services.streamSource
+            )
+            created.load()
+            model = created
+        }
+        .onDisappear {
+            model?.stop()
+        }
+    }
+}
+
+private struct ChatTranscriptView: View {
+    @Bindable var model: ChatSessionModel
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: VeyraTheme.Spacing.small) {
+                        ForEach(model.messages, id: \.id) { message in
+                            ChatBubble(role: message.role, text: message.body)
+                        }
+                        if model.isStreaming {
+                            ChatBubble(role: .assistant, text: model.streamingText.isEmpty ? "…" : model.streamingText)
+                                .id("streaming")
+                        }
+                    }
+                    .padding()
+                }
+                .onChange(of: model.streamingText) {
+                    proxy.scrollTo("streaming", anchor: .bottom)
+                }
+            }
+
+            if let error = model.errorMessage {
+                Label(error, systemImage: "exclamationmark.triangle")
+                    .font(.footnote)
+                    .foregroundStyle(.red)
+                    .padding(.horizontal)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else if let notice = model.noticeMessage {
+                Label(notice, systemImage: "info.circle")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            Divider()
+            ChatComposer(model: model)
+        }
+    }
+}
+
+private struct ChatBubble: View {
+    let role: MessageRole
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .textSelection(.enabled)
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: role == .user ? .trailing : .leading)
+            .background(role == .user ? Color.accentColor.opacity(0.15) : Color.secondary.opacity(0.12))
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+    }
+}
+
+private struct ChatComposer: View {
+    @Bindable var model: ChatSessionModel
+
+    var body: some View {
+        VStack(spacing: 8) {
+            HStack {
+                Picker("Account", selection: $model.selectedAccountID) {
+                    Text("Choose account").tag(UUID?.none)
+                    ForEach(model.accountChoices) { choice in
+                        Text(choice.isReady ? choice.displayName : choice.displayName + " (setup needed)")
+                            .tag(UUID?.some(choice.id))
+                    }
+                }
+                .pickerStyle(.menu)
+                TextField("Model identifier", text: $model.modelIdentifier)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .textFieldStyle(.roundedBorder)
+            }
+            .disabled(model.isStreaming)
+
+            HStack(alignment: .bottom) {
+                TextField("Message", text: $model.draft, axis: .vertical)
+                    .lineLimit(1...5)
+                    .textFieldStyle(.roundedBorder)
+                    .disabled(model.isStreaming)
+                if model.isStreaming {
+                    Button("Stop", systemImage: "stop.circle.fill") { model.stop() }
+                        .labelStyle(.iconOnly)
+                        .font(.title2)
+                } else {
+                    if model.canRetry {
+                        Button("Retry", systemImage: "arrow.clockwise") { model.retry() }
+                            .labelStyle(.iconOnly)
+                            .font(.title2)
+                    }
+                    Button("Send", systemImage: "arrow.up.circle.fill") { model.send() }
+                        .labelStyle(.iconOnly)
+                        .font(.title2)
+                        .disabled(!model.canSend)
+                }
+            }
+        }
+        .padding()
     }
 }
 

@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import Veyra
 
-private final class MockNetworkState: @unchecked Sendable {
+final class MockNetworkState: @unchecked Sendable {
     struct Script {
         var status = 200
         var headers = ["Content-Type": "text/event-stream"]
@@ -54,7 +54,7 @@ private final class MockNetworkState: @unchecked Sendable {
     }
 }
 
-private final class MockStreamProtocol: URLProtocol, @unchecked Sendable {
+final class MockStreamProtocol: URLProtocol, @unchecked Sendable {
     static let state = MockNetworkState()
 
     override class func canInit(with request: URLRequest) -> Bool { true }
@@ -114,7 +114,7 @@ private final class MockStreamProtocol: URLProtocol, @unchecked Sendable {
     }
 }
 
-private actor FakeCredentialReader: ProviderCredentialReading {
+actor FakeCredentialReader: ProviderCredentialReading {
     private let result: Result<Data, Error>
     private(set) var readCount = 0
     private(set) var lastReference: CredentialReference?
