@@ -1,6 +1,17 @@
 # VEYRA Handover
 
-## Current handover — Phase 1 credential lifecycle closure, 8 December 2026
+## Phase 2 status — 9 December 2026 (branch `feat/phase-2-provider-streaming`)
+
+- **Base:** `f9fa2a8`, the documentation head of PR #3 (not merged when this branch was cut). Phase 1 history is unchanged.
+- **Stage A, adapter and SSE parser:** `686eb7d`, fixed by `81248d7` and `5964d29`. Hosted run [48306041773](https://github.com/shplash/Veyra/actions/runs/48306041773) at `5964d29`: 190 tests, 0 failed, 45 of them new. Both earlier failures were mistakes in the test mock, not the adapter.
+- **Stage A review:** independent Nemotron 3 Ultra review plus my own check against the SSE specification. Its one claimed defect (a NUL-containing `id` should reset the last event ID) was wrong, because the specification says such a field is ignored; the code is correct and is now pinned by a test. Redirect refusal was reasoned about rather than tested, so a real-redirect test was added (`a740195`).
+- **Stage B, details editing:** `211b322` adds `updateAccountDetails` through the existing coordinator, gate and SwiftData store. Hosted run [48309439475](https://github.com/shplash/Veyra/actions/runs/48309439475) at `211b322`: 207 tests, 0 failed. A host (origin) change is refused while a credential exists, so a stored key can never be redirected to a new host; remove the credential first.
+- **Not implemented:** connection test, model discovery, favourite/default model, non-streaming requests, retry policy, chat integration (Stage C).
+- **Not verified:** any live provider request, device behaviour, rendered UI, or real-Keychain reads by the adapter.
+- **Known limits:** the adapter keeps a stream's key only in memory for one request; a `Content-Type` of JSON on a 2xx response is rejected; error bodies are never read or surfaced.
+- **CI workflow experiment:** branch `ci/boot-simulator-before-tests` (`d3f4cfe`) is isolated and unmerged; measurements are not conclusive.
+
+## Phase 1 handover — credential lifecycle closure, 8 December 2026
 
 - **Repository:** `https://github.com/shplash/Veyra` (private); default branch `main`.
 - **Working branch:** `feat/phase-1-foundation`.
