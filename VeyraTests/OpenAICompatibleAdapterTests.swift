@@ -78,7 +78,12 @@ private final class MockStreamProtocol: URLProtocol, @unchecked Sendable {
             return
         }
         if let failure = script.failure {
-            client?.urlProtocol(self, didFailWithError: failure)
+            // Real networks deliver bytes before a later failure. Failing in the
+            // same call lets URLSession raise the error ahead of buffered bytes.
+            let delay: TimeInterval = script.chunks.isEmpty ? 0 : 0.2
+            DispatchQueue.global().asyncAfter(deadline: .now() + delay) { [self] in
+                client?.urlProtocol(self, didFailWithError: failure)
+            }
         } else {
             client?.urlProtocolDidFinishLoading(self)
         }
