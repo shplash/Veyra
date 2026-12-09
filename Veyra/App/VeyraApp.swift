@@ -20,9 +20,14 @@ struct VeyraApp: App {
                     .environment(services.chatServices)
                     .modelContainer(services.modelContainer)
             case let .failed(failure):
-                StartupFailureView(failure: failure) {
+                StartupFailureView(failure: failure, retry: {
                     outcome = AppBootstrap.start()
-                }
+                }, resetStore: {
+                    if let url = try? VeyraPersistence.defaultStoreURL() {
+                        try? VeyraPersistence.moveStoreAside(storeURL: url)
+                    }
+                    outcome = AppBootstrap.start()
+                })
             }
         }
     }
@@ -31,6 +36,8 @@ struct VeyraApp: App {
 struct StartupFailureView: View {
     let failure: StartupFailure
     let retry: () -> Void
+    var resetStore: (() -> Void)?
+    @State private var confirmingReset = false
 
     var body: some View {
         ScrollView {
@@ -57,6 +64,22 @@ struct StartupFailureView: View {
                         UIPasteboard.general.string = failure.detail
                     }
                     .buttonStyle(.bordered)
+                }
+                if failure.canResetStore, resetStore != nil {
+                    Button("Move local data aside and retry", role: .destructive) {
+                        confirmingReset = true
+                    }
+                    .buttonStyle(.bordered)
+                    .confirmationDialog(
+                        "Move local VEYRA data aside?",
+                        isPresented: $confirmingReset,
+                        titleVisibility: .visible
+                    ) {
+                        Button("Move aside and retry", role: .destructive) { resetStore?() }
+                        Button("Cancel", role: .cancel) {}
+                    } message: {
+                        Text("Conversations and settings stored in the local database will no longer appear. The files are moved, not deleted. Keychain credentials are not touched.")
+                    }
                 }
             }
             .padding()

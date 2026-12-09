@@ -102,4 +102,53 @@ final class AppBootstrapTests: XCTestCase {
         XCTAssertNotNil(try repository.conversation(id: conversation.id))
         try repository.deleteConversation(id: conversation.id)
     }
+
+    func testFailureOffersStoreResetAndIncludesDiagnostics() {
+        let outcome = AppBootstrap.start(
+            containerFactory: { throw SyntheticStoreError() },
+            diagnose: { "DIAG-SENTINEL" }
+        )
+        guard case let .failed(failure) = outcome else { return XCTFail("Expected failed") }
+        XCTAssertTrue(failure.canResetStore)
+        XCTAssertTrue(failure.detail.contains("DIAG-SENTINEL"))
+        XCTAssertTrue(failure.detail.contains("SENTINEL"))
+    }
+
+    func testMoveStoreAsideMovesAllStoreFilesAndKeepsThem() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("veyra-move-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try VeyraPersistence.ensureDirectory(dir)
+        let store = dir.appendingPathComponent("default.store")
+        for suffix in ["", "-shm", "-wal"] {
+            try Data("x".utf8).write(to: URL(fileURLWithPath: store.path + suffix))
+        }
+        let moved = try XCTUnwrap(try VeyraPersistence.moveStoreAside(storeURL: store))
+        XCTAssertTrue(VeyraPersistence.storeFiles(at: store).isEmpty)
+        let kept = try FileManager.default.contentsOfDirectory(atPath: moved.path).sorted()
+        XCTAssertEqual(kept, ["default.store", "default.store-shm", "default.store-wal"])
+    }
+
+    func testMoveStoreAsideWithNoStoreIsANoOp() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("veyra-none-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try VeyraPersistence.ensureDirectory(dir)
+        XCTAssertNil(try VeyraPersistence.moveStoreAside(storeURL: dir.appendingPathComponent("default.store")))
+    }
+
+    func testFreshOnDiskStoreWithTheMigrationPlanOpensAfterAReset() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("veyra-fresh-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try VeyraPersistence.ensureDirectory(dir)
+        let store = dir.appendingPathComponent("default.store")
+        try Data("not a database".utf8).write(to: store)
+        XCTAssertThrowsError(try VeyraPersistence.makeContainer(storeURL: store))
+        try VeyraPersistence.moveStoreAside(storeURL: store)
+        XCTAssertNoThrow(try VeyraPersistence.makeContainer(storeURL: store))
+    }
+
+    func testDiagnosticsProbesReportOutcomes() {
+        let text = VeyraPersistence.diagnostics()
+        XCTAssertTrue(text.contains("probe in-memory store with migration plan: ok"), text)
+        XCTAssertTrue(text.contains("probe fresh on-disk store with migration plan: ok"), text)
+    }
 }
