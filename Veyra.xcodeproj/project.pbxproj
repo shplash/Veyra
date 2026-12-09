@@ -46,6 +46,8 @@
 		A10000000000000000000017 /* OpenAIChatStreamSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000017 /* OpenAIChatStreamSource.swift */; };
 		A10000000000000000000018 /* ChatServices.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000018 /* ChatServices.swift */; };
 		A2000000000000000000000C /* ChatSessionModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000000C /* ChatSessionModelTests.swift */; };
+		A10000000000000000000019 /* AppBootstrap.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000019 /* AppBootstrap.swift */; };
+		A2000000000000000000000D /* AppBootstrapTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000000D /* AppBootstrapTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -100,6 +102,8 @@
 		B10000000000000000000017 /* OpenAIChatStreamSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenAIChatStreamSource.swift; sourceTree = "<group>"; };
 		B10000000000000000000018 /* ChatServices.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatServices.swift; sourceTree = "<group>"; };
 		B2000000000000000000000C /* ChatSessionModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatSessionModelTests.swift; sourceTree = "<group>"; };
+		B10000000000000000000019 /* AppBootstrap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppBootstrap.swift; sourceTree = "<group>"; };
+		B2000000000000000000000D /* AppBootstrapTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppBootstrapTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -159,6 +163,7 @@
 				B2000000000000000000000A /* ServerSentEventsTests.swift */,
 				B2000000000000000000000B /* OpenAICompatibleAdapterTests.swift */,
 				B2000000000000000000000C /* ChatSessionModelTests.swift */,
+				B2000000000000000000000D /* AppBootstrapTests.swift */,
 			);
 			path = VeyraTests;
 			sourceTree = "<group>";
@@ -185,6 +190,7 @@
 			children = (
 				B10000000000000000000001 /* VeyraApp.swift */,
 				B10000000000000000000002 /* AppSection.swift */,
+				B10000000000000000000019 /* AppBootstrap.swift */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -359,6 +365,7 @@
 			files = (
 				A10000000000000000000001 /* VeyraApp.swift in Sources */,
 				A10000000000000000000002 /* AppSection.swift in Sources */,
+				A10000000000000000000019 /* AppBootstrap.swift in Sources */,
 				A10000000000000000000004 /* AppearanceMode.swift in Sources */,
 				A10000000000000000000003 /* VeyraTheme.swift in Sources */,
 				A10000000000000000000007 /* AgentTask.swift in Sources */,
@@ -399,6 +406,7 @@
 				A20000000000000000000001 /* VeyraModelTests.swift in Sources */,
 				A2000000000000000000000B /* OpenAICompatibleAdapterTests.swift in Sources */,
 				A2000000000000000000000C /* ChatSessionModelTests.swift in Sources */,
+				A2000000000000000000000D /* AppBootstrapTests.swift in Sources */,
 				A2000000000000000000000A /* ServerSentEventsTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

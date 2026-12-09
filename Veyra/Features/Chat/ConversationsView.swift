@@ -97,9 +97,6 @@ private struct ConversationDetailView: View {
             created.load()
             model = created
         }
-        .onDisappear {
-            model?.stop()
-        }
     }
 }
 
