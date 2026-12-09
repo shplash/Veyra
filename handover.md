@@ -1,21 +1,36 @@
 # VEYRA Handover
 
-## Handover summary
+## Current handover — Phase 1 credential lifecycle closure, 8 December 2026
 
-- **Repository:** `https://github.com/shplash/Veyra`
-- **Default branch:** `main`
-- **Phase 0 branch:** `ci/phase-0-foundation`
-- **Pull request:** `https://github.com/shplash/Veyra/pull/1`
-- **Visibility at creation:** private
-- **Foundation date:** 7 December 2026
-- **Current milestone:** Phase 0, foundation verification and CI/CD
-- **Latest handover scope:** verified native Xcode build and tests, a privilege-separated GitHub Actions build/IPA pipeline, a hardened draft-release path, a safer prune workflow and accurate documentation
+- **Repository:** `https://github.com/shplash/Veyra` (private); default branch `main`.
+- **Working branch:** `feat/phase-1-foundation`.
+- **Pull request:** [#3](https://github.com/shplash/Veyra/pull/3), open and unmerged. PR #2 was merged on 7 December; Phase 0 is historical, not the current work branch.
+- **Lifecycle source:** `1bf4b78` (tests and warning fix on top of `11fe825`), hosted run [48296593887](https://github.com/shplash/Veyra/actions/runs/48296593887): 145 tests executed, 0 failed, 0 skipped; Foundation-only typecheck, unsigned Release build passed; the unused-result warnings from `11fe825` no longer appear. Run [48157401848](https://github.com/shplash/Veyra/actions/runs/48157401848) at `11fe825` passed 143 tests (historical). Earlier run `48156771596` at `2651259` failed before tests (Optional initialiser inside a Predicate macro; missing explicit switch return) and was fixed in `11fe825`.
+- **Historical tested source:** `b8ecad03cd4d0eebff122d52ae6679bdc753dc53` (95/0/0) and baseline `1a17410` (CI `48056827884`); they predate the lifecycle.
+- **Milestone:** Phase 1 persistence, credential security and provider-neutral contracts. Phase 2 has not started.
+- **Recovery:** fixed Swift 6 schema metadata isolation, rebuilt historical UUID-only project relationships during migration, hardened local storage and validated imported provider configuration/diagnostics.
 
-VEYRA is not a finished AI agent. It currently provides real local project and conversation record creation/deletion, local task display infrastructure and appearance switching. It does not send model requests, run tools, execute shell commands or automate a browser. The UI says so explicitly.
+VEYRA is not a finished AI agent. Local project/conversation views still use SwiftData directly. Settings now includes the scoped credential-management implementation described below; provider contracts remain foundations, not live provider/chat/execution features. There are no provider adapters, live model requests, streaming chat, agent loop, tools, permission evaluator or browser/MCP/runtime execution.
 
-## Phase 0 implementation
+## Credential lifecycle task state
 
-Phase 0 work is isolated on `ci/phase-0-foundation` and does not introduce provider or agent-engine features. No application Swift code has been changed by the CI work.
+Implementation covers secure add, replace/restore, remove-credential and confirmed account deletion; only non-secret metadata/status enters account summaries. The app shares one coordinator, Keychain actor and presentation model. Submitted/cancelled secure input is cleared; errors never echo untrusted diagnostics.
+
+Frozen V1/V2 migrate through additive V3 (nullable credential reference plus durable non-secret cleanup outbox). Persist intent before a new Keychain write; atomically commit account reference and old-secret cleanup. Failure before commit preserves the old credential. Recovery at startup, list load, before/after operations and explicit retry handles missing items idempotently, retains locked/unavailable jobs and checks live references. A coordinator gate prevents overlapping mutations/recovery across suspension points. Failed submission cleanup is visible independently of the operation error.
+
+Hosted CI at `1bf4b78` (run `48296593887`: 145 tests, 0 failed, 0 skipped) executed these tests and passed. Tests cover outbox/write/save/deletion failure ordering, actual disk reopen, shared-reference protection, replacement after removal, operation overlap, presentation redaction and failed-submission retry. No rendered UI or physical-device security proof is claimed.
+
+Independent review (9 December): a Nemotron 3 Ultra adversarial review and a Nemotron test-gap analysis were validated against source. Confirmed gaps: multi-item cleanup with one failing delete, and a live reference with pending cleanup after reopen; both now have tests (`1bf4b78`). The vacuous redaction assertion was replaced with a real failure path. Reviewer claims about a leaked operation gate, an ungated drain after a mutation, startup recovery latching, and synchronous secret deletion were checked against the code and did not hold (details under Review outcome in the vault Progress note). Residual and deferred items are unchanged. No physical-device or locked-device proof.
+
+Audit A is addressed for provider credentials only; B attachment TOCTOU is deferred; C stale attachment snapshots is contained (all eight callers are tests, production pruning disabled); D legacy UUID/relationship ownership and E release clobber/broad cleanup are deferred; F independent Keychain owners remain unsupported, contained by one app owner. Original deferred scenarios remain possible; no new attachment/release/ownership exposure is introduced. Exact residuals and prerequisite milestones are in `Docs/Security/security-model.md` under Outstanding closure-audit findings. Attachment-byte deletion is not coordinated.
+
+Next: independent review of Phase 1, fix findings, rerun hosted CI; leave PR #3 unmerged. No paid/provider call, new dependency, README/workflow edit, release/prune or Phase 2 work is authorised.
+
+The foundation evidence below is historical; earlier API-only/UI-absent statements describe the pre-lifecycle baseline. Build 16 IPA `Veyra-0.1.0-16.ipa` SHA-256 `6beb347626eba1842137040425ffdc185713916d80747fd849bdca53fee73b04` (unsigned, arm64, bundle `com.shplash.veyra`); artifact digest matched. Successful run still logs unused-result warnings in ProviderAccountsModel and the known CoreData checksum diagnostic.
+
+## Historical Phase 0 implementation
+
+Phase 0 established hosted native build/test and privilege-separated CI/IPA packaging. The source and test changes described below were added later on the Phase 1 branch; the Phase 0 statement that application Swift code was unchanged no longer describes current work.
 
 ### Repository inspection results
 
@@ -41,7 +56,17 @@ The checked-in source and successful hosted build establish the following config
 
 The asset catalogue contains `AccentColor.colorset` only. There is no `AppIcon.appiconset` or approved release icon source. Phase 0 therefore does not manufacture a placeholder icon or copy iPaid branding.
 
-The test target contains three XCTest cases covering project timestamp updates, conversation rename/timestamp updates and `AgentTaskStatus` raw-value round trips.
+The original three model tests remain. Phase 1 adds repository CRUD/ordering/rollback and relationship/deletion graphs, durable historical migration, real Security-framework credential operations, attachment integrity/containment and provider-contract import/diagnostic tests. Authored tests are not execution evidence; see the run-specific verification below.
+
+## Phase 1 implementation and safety boundaries
+
+- `VeyraSchemaV1` preserves the released three-record schema. `VeyraSchemaV2` has eleven records and explicit cascade/nullify rules. The custom migration reconstructs project relationships from historical UUID fields without deleting dangling or standalone records. Computed schema metadata satisfies Swift 6 without unsafe concurrency annotations.
+- `SwiftDataRepository` is main-actor isolated and exposes value records through domain protocols. It has explicit saves, disabled autosave, rollback on failed save, fixed persistence errors and validated UUID credential references. It is not an agent state-machine implementation.
+- `KeychainCredentialStore` is an actor over real Security calls. It uses non-synchronising, data-protection Keychain items with `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`; updates restore that policy. SwiftData stores only opaque references. Credential replacement/deletion APIs exist; no account-management UI or automatic cross-store deletion transaction is implemented.
+- `AttachmentFileStore` is an actor with UUID filenames under Application Support, atomic complete-protection writes, SHA-256 metadata, conservative orphan cleanup and fixed errors. It rejects unsafe roots, symbolic links, hard links and nonregular files. Path-based validation/I/O still has a concurrent-swap TOCTOU boundary; this is not descriptor-anchored containment. Database deletion and file/Keychain cleanup must be coordinated by a future caller.
+- Provider contracts import Foundation only. Configuration/timeout decoding validates invariants, base URLs require HTTPS without user-info/query/fragment components, diagnostics use fixed typed messages, and catalogue uncertainty remains explicit. Declaring a model/provider/modality is not evidence of live support.
+- Historical tests seed independently preserved pre-Phase-1 unversioned models and a frozen versioned V1 store on disk, reopen through V2, verify IDs/values/timestamps/legacy statuses/links, mutate, reopen and test deletion cascades. These are generated historical-schema fixtures, not a database exported from a physical released installation.
+- Disk-backed test fixtures use unique simulator temporary directories. They are left for testhost/OS cleanup rather than unlinking SQLite files while SwiftData may retain open handles. Production stores are not reset or removed.
 
 ### Build workflow
 
@@ -52,15 +77,16 @@ The test target contains three XCTest cases covering project timestamp updates, 
 **Job `build`** (`macos-15`, pull request and manual dispatch, `contents: read`):
 
 - Checks out with `persist-credentials: false`.
-- Selects the newest installed Xcode 16 release and prints its version and runtimes.
-- Inspects the project and scheme before building.
+- Selects the newest installed Xcode 16 release and prints its version.
 - Selects an available iPhone simulator from the runner rather than hardcoding a device name.
-- Runs the `VeyraTests` target with an `.xcresult` bundle and a text log.
+- Independently typechecks the Foundation-only provider contracts with Swift 6 and complete concurrency checking.
+- Runs `VeyraTests` serially on an ad-hoc-signed simulator host, retaining `.xcresult` and text logs. Ad-hoc simulator signing is separate from the unsigned device build.
+- Reads actual `.xcresult` metrics and requires a nonempty suite with zero failures and zero skipped tests.
 - Builds `Veyra.app` for `iphoneos` in Release mode with signing disabled.
 - Sets `CURRENT_PROJECT_VERSION` to `github.run_number` and fails if the built bundle disagrees.
 - Packages `Payload/Veyra.app` with `ditto` and verifies the archive contents.
 - Uploads the IPA as the workflow artifact `veyra-ipa-<run number>`.
-- Uploads logs and the `.xcresult` bundle on failure.
+- Uploads logs, timings, test-count JSON and the `.xcresult` bundle on success or failure.
 
 **Job `release`** (`ubuntu-latest`, `workflow_dispatch` on `refs/heads/main` only, `contents: write`):
 
@@ -111,28 +137,46 @@ Safeguards:
 
 ## Verification status
 
-### Verified
+### Phase 1 hosted evidence
 
-- The native SwiftUI application compiles on the hosted `macos-15` runner with Xcode 16.
-- All three current `VeyraModelTests` pass.
-- The unsigned Release `iphoneos` build succeeds.
-- The built bundle version matches the GitHub Actions run number.
-- IPA archive validation confirms `Payload/Veyra.app`.
-- The IPA uploads successfully as a workflow artifact.
-- Pull-request runs do not execute the privileged release job.
+| Run / source | Observed result |
+|---|---|
+| [47847327391](https://github.com/shplash/Veyra/actions/runs/47847327391), `f8f0152` | Failed Swift 6 non-Sendable static schema metadata; no tests executed. |
+| [48014020856](https://github.com/shplash/Veyra/actions/runs/48014020856), `62966a8` | Schema fix compiled; XCTest lifecycle isolation failed; no tests executed. |
+| [48017197650](https://github.com/shplash/Veyra/actions/runs/48017197650), `1bf9a25` | Swift compiler crashed lowering a schema key-path expression; no tests executed. Replaced with an equivalent closure, not a removed test. |
+| [48019206298](https://github.com/shplash/Veyra/actions/runs/48019206298), `37d132f` | 89 tests executed: 88 passed, one attachment test failed with two metadata assertions. Simulator returned no Data Protection metadata. No Release build or IPA. |
+| [48049660621](https://github.com/shplash/Veyra/actions/runs/48049660621), `9e46191` | 93 tests executed: 92 passed, one new read-only-save rollback test failed. Protection-policy/platform tests passed; no SQLite fixture unlink warnings found in the downloaded log. No Release/IPA. |
+| [48051336972](https://github.com/shplash/Veyra/actions/runs/48051336972), `b8ecad0`, build 12 | **Succeeded:** 95 tests executed, zero failures, zero skipped; independent Foundation-only typecheck, unsigned Release build, metadata/IPA validation and artifact upload passed. Privileged release job correctly skipped for the PR. |
 
-Evidence:
+The `37d132f` run genuinely executed and passed both historical migration tests, repository tests, real Keychain CRUD/policy tests, provider tests and original model tests. Two Keychain status-mapping tests are deterministic unit tests, not real device lock or entitlement-denial experiments.
 
-- First hosted run: `https://github.com/shplash/Veyra/actions/runs/47807414778`
-- Second hosted run: `https://github.com/shplash/Veyra/actions/runs/47809981653`
+Complete-protection write/root policy remains required. Tests independently check requested policy and allow absent simulator metadata while device tests demand complete protection. No tests are skipped. Physical-device Data Protection while locked remains unverified. Unique disk-backed fixtures are retained for testhost/OS cleanup; no SQLite unlink warnings were found in the `9e46191` log. An Apple editable-model checksum diagnostic remains; passing migration fixtures must not be represented as validation of arbitrary stores.
 
-### Not yet verified
+Independent read-only review at `9e46191` found no P0/P1 blocker and two P2 defects: truncated complete project enumeration and post-save rejection of malformed provider metadata. Both have targeted fixes/regressions in `b8ecad0`. The failed-save test at `9e46191` demonstrated that `ModelContext.rollback()` alone left an inserted record visible; `b8ecad0` replaces the repository context and checks same-repository, fresh-context and reopened-store reads. All three recovery reads passed in run `48051336972`, together with the 501-project enumeration and rejected malformed-account mutation regressions. The independent review was source-level; this CI supplies the runtime evidence.
 
-- **Private draft-release creation, upload and verification.** The `release` job only runs on `workflow_dispatch` for `refs/heads/main`, and no manual dispatch on `main` has exercised it. Do not describe draft-release behaviour as verified until one has.
-- **Draft-release asset cleanup.** The IPA-only filter and unrelated-asset preservation are implemented but unobserved. Attach a deliberately unrelated test asset to the draft release and confirm it survives a dispatch.
-- **Prune workflow execution.** No run has been performed. Run it with `dry_run` enabled first and read the preview before deleting anything.
-- **Device installation.** The IPA is unsigned. It has the correct package structure but requires signing before it will install on a normal iPhone.
-- **App icon.** No release icon exists, so no icon-generation step was added.
+### Passing suite and IPA
+
+Run `48051336972` executed 25 attachment, 2 historical migration, 17 real Keychain, 2 separate Keychain status-mapping, 27 repository, 19 provider-contract and 3 original model tests: **95 passed, 0 failed, 0 skipped**. The `.xcresult` metrics gate confirmed these counts, not just log presence. Xcode 16.4 / Swift 6 strict-concurrency builds passed. No SQLite fixture-unlink warning was found; the editable-model checksum diagnostic and deliberately induced read-only-save framework error remain disclosed.
+
+The downloaded workflow artifact `veyra-ipa-12` contains `Veyra-0.1.0-12.ipa`, with `Payload/Veyra.app`, bundle `com.shplash.veyra`, version `0.1.0`, build `12`, and a Mach-O arm64 device executable. ZIP integrity and metadata were independently read back. IPA SHA-256: `1eb442e4049d810fa39dba907821756bf54d73294247c363f262186a2c8bab09`. This is an unsigned build artifact, not a signed/installed app or a new draft-release upload.
+
+### Secret review
+
+The completed bounded `rg` fallback scan at `b8ecad0` covered 32 reachable commits, 95 unique historical blobs and 45 tracked/untracked non-ignored files, with eight detection categories. Nine historical and seven working-tree candidate matches were adjudicated as synthetic rejection fixtures, workflow banner separators or the known SHA-256 digest fixture; no production credential was identified. This is not proof against every possible secret format or an audit of ignored/unreachable/external data. The working-tree scope included the integrated documentation; no gitleaks binary was present.
+
+### Phase 0 historical evidence
+
+Run [47825554865](https://github.com/shplash/Veyra/actions/runs/47825554865), manual dispatch on `main` at `b0682ad5be6d2bbe374902c01356b0a439448857`, succeeded under Xcode 16.4 on 7 December 2026. Complete executed logs prove tests, unsigned Release build, first draft creation, upload and remote size verification. REST confirmed draft release `472312214` and asset `845605441`.
+
+The release asset and workflow artifact member `Veyra-0.1.0-5.ipa` were downloaded independently and byte-identical: **176,488 bytes**, SHA-256 `5853a563dcfb6bae62593599d66cd9a8be4f650b5f3ef4076fbd27233bfeedab`. Metadata records `com.shplash.veyra`, version `0.1.0`, build `5`, Xcode 16.4 / iOS SDK 18.5. The enclosing Actions artifact ZIP is a different file and size.
+
+### Not verified or deliberately not performed
+
+- **Draft-release cleanup:** first creation had only the new IPA. No superseded IPA deletion or unrelated-asset preservation actually ran. Echo text embedded in scripts is not execution evidence.
+- **Pruning:** workflow-specific REST history showed no extant prune run. No dry-run/deletion observation; this does not prove a historical deleted run never existed. No destructive pruning was triggered for this recovery.
+- **Device installation/signing:** IPA is unsigned and requires external signing. No physical-device execution, device-lock Keychain exercise or hardware Data Protection proof.
+- **App icon:** no approved release icon source; none was invented.
+- **UI integration:** repository/credential/attachment APIs do not establish a user-visible provider configuration or coordinated deletion flow.
 
 ## First local verification
 
@@ -156,34 +200,18 @@ xcodebuild \
   build
 ```
 
-## Remaining Phase 0 manual steps
+## Remaining verification and continuation
 
-1. Review and merge pull request #1 into `main`.
-2. Run **Build IPA** manually from the Actions tab on `main`.
-3. Confirm the `release` job creates the `builds` draft release, uploads `Veyra-<version>-<build>.ipa` and reports a matching asset size.
-4. Attach an unrelated test file to the draft release, dispatch again, and confirm the file is preserved while the older IPA is removed.
-5. Run **Prune workflow runs** with **Preview only** enabled and review the log.
-6. Re-run it with **Preview only** disabled once the preview looks correct.
-7. Record the observed results here and in `Docs/Product/feature-matrix.md`.
-
-## Continuation guide
-
-The canonical delivery sequence is `Docs/Product/phased-engineering-plan.md`.
-
-Next engineering work after Phase 0 closes is Phase 1:
-
-1. Introduce a versioned SwiftData schema and repository protocols.
-2. Add a `KeychainCredentialStore` actor with `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`.
-3. Define provider-neutral message, streaming, usage and error contracts that compile without SwiftUI.
-4. Add an ephemeral in-memory store for tests.
-
-Do not start Phase 2 provider work, browser automation or any execution runtime before Phase 1 exits.
+1. Review the passing Phase 1 evidence above and the documentation-only integration after `b8ecad0`. A future source change requires new executed-test/build evidence; a skipped suite or successful compile alone is not acceptance.
+2. Review PR #3 without merging it. Keep any fixes and evidence on `feat/phase-1-foundation`; do not modify `main` directly or force-push.
+3. Phase 0 cleanup/prune observations remain separate manual gaps. Exercise them only with explicit current approval and disposable test data; do not delete workflow history to tidy this handover.
+4. Device installation, protected-file/locked-Keychain checks and any provider-management UI require separate scoped work.
+5. Continue the unchanged sequence in `Docs/Product/phased-engineering-plan.md` only after review/acceptance and authorisation. Phase 2 is not authorised by this recovery.
 
 ## Boundaries respected by this handover
 
-- No application Swift code was changed.
-- Phase 1 was not started.
-- The pull request was not merged.
-- `main` was not modified directly.
-- No force-push was performed.
-- Changes remain focused on Phase 0 CI/CD and documentation.
+- Scoped application foundations, tests, CI verification and documentation were changed on the existing Phase 1 branch.
+- PR #3 remains open; no merge, direct `main` change, release publication or destructive prune was performed.
+- No Phase 2 provider adapter, network request, streamed chat, execution runtime, tool/permission evaluator, MCP or browser runtime was added.
+- No real model requests, paid API calls, embedded secrets, new dependencies or unsafe concurrency-checking bypasses were introduced.
+- Local iOS compilation is unavailable in this Alpine environment; hosted Xcode evidence is the compilation/execution authority.

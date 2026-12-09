@@ -2,7 +2,9 @@
 
 ## Executive summary
 
-VEYRA should be a native, local-first iPhone application with explicit boundaries between presentation, durable data, model providers, agent orchestration, tools and side effects. The foundation uses SwiftUI, SwiftData and Swift Concurrency without third-party packages. The next implementation milestone should build one vertical chat path with secure API-key storage, model selection, streaming and cancellation before broad provider coverage.
+VEYRA is a native, local-first iPhone application with a SwiftUI shell and Phase 1 storage, credential and provider-contract foundations. The application uses SwiftData through `VeyraPersistence.makeContainer()`. Repository APIs, a Keychain actor and an attachment-file actor exist, but the existing views still query and mutate SwiftData directly. These foundations are not a working chat or agent product.
+
+There is no provider networking, adapter, model discovery, model call, streaming transport, tool execution, MCP client or runtime permission evaluator. The next product milestone remains one secure, cancellable chat vertical slice before broad provider coverage. The boundaries below distinguish current code from the target architecture; declarations and stored records do not establish operational support.
 
 The on-device Linux environment is not part of the foundation. It is a separate product and legal decision because executable runtimes on iOS face App Store, background-execution, resource and copyleft constraints. VEYRA's agent and tool protocols must not depend on a Linux runtime, allowing native, remote and later on-device tools to coexist.
 
@@ -11,12 +13,26 @@ The on-device Linux environment is not part of the foundation. It is a separate 
 - **Platform:** iPhone only for the first public release.
 - **Language:** Swift 6 with complete concurrency checking.
 - **Interface:** SwiftUI, with UIKit bridging only where a native SwiftUI API is insufficient.
-- **Persistence:** SwiftData for product records; versioned file storage for large project assets; Keychain for secrets.
-- **Networking:** URLSession, URLSessionWebSocketTask where needed and native authentication sessions.
+- **Persistence:** versioned SwiftData for records; UUID-addressed attachment files under Application Support; Keychain for credentials. Export/archive versioning and a project workspace are not implemented.
+- **Networking:** planned native URLSession, URLSessionWebSocketTask where needed and native authentication sessions; no transport is implemented.
 - **Minimum OS:** iOS 18 in the foundation. Reassess against target market and required APIs before beta.
 - **Dependencies:** none at foundation; every proposed package needs written review.
 
+## Current foundation boundaries
+
+| Source | Implemented responsibility | Integration boundary |
+|---|---|---|
+| `Veyra/App/VeyraApp.swift` | Constructs the current schema container and injects it into SwiftUI | Store initialisation failure is fatal; no recovery UI |
+| `Veyra/Persistence/VeyraSchema.swift` | Versioned models, migration plan, persistent/in-memory/explicit-URL containers | Stored run/tool/approval records do not execute or authorise anything |
+| `Veyra/Persistence/Phase1Foundation.swift` | Repository protocols and implementation, attachment actor, Keychain actor | Separate APIs; no combined database/file/credential transaction |
+| `Veyra/Providers/ProviderContracts.swift` | Foundation-only, provider-neutral Codable/Sendable value types | No provider adapter or transport |
+| `Veyra/Features/` | Local record screens, counts, navigation and appearance | Still uses `@Query` and `ModelContext`, not repository injection |
+
+Current data flow is `SwiftUI -> SwiftData container`. Separately, `SwiftDataRepository -> private ModelContext`, `AttachmentFileStore -> filesystem` and `KeychainCredentialStore -> Security` provide foundations for future use cases. The UI does not connect those services into a provider setup or messaging workflow. Settings account count and Restricted/external-action labels are static placeholders, not account discovery or policy enforcement. Conversation detail still contains placeholder copy mentioning credential storage as future work; the Keychain foundation now exists, but its settings integration does not.
+
 ## Proposed module boundaries
+
+These are target responsibilities, not a list of implemented modules.
 
 | Module | Responsibility | Must not own |
 |---|---|---|
@@ -57,6 +73,8 @@ Domain and orchestration code should compile without SwiftUI. Provider-specific 
 
 ## Agent execution state machine
 
+Phase 1 declares `AgentRunState` and stores runs, events, invocations and approvals. `transitionAgentRun` persists a requested state and timestamps; it does not enforce the transition graph, run a model or tool, evaluate approvals, checkpoint executing work or implement recovery. The state machine and core service protocols below remain design requirements.
+
 A durable run should move through explicit states:
 
 ```text
@@ -79,6 +97,14 @@ Every transition records a redacted event and checkpoint. Cancellation is cooper
 
 ## Provider architecture
 
+### Implemented contracts
+
+`ProviderContracts.swift` imports Foundation only. It defines provider/account configuration, catalogue provenance, capability evidence, content values, stream-event/tool-call values, usage, finish reasons, structured errors, timeout/cancellation values and connection-test results. Provider identifiers and modality enum cases are vocabulary, not supported integrations. Optional context limits and modality sets preserve unknown metadata; `nil` modalities are distinct from known-empty sets. Capability evidence distinguishes unknown, verified and unsupported and retains its source.
+
+Account initialisation and decoding validate a nonempty trimmed display name and any custom base URL. URLs require HTTPS and a host, with no userinfo, query or fragment. Timeout initialisation and decoding enforce 1–600 seconds. Provider errors derive fixed messages from `ProviderErrorKind`; connection-test failures carry an error kind rather than arbitrary diagnostic text. These contracts neither perform a connection test nor enforce transport timeout/cancellation at runtime. Other content/metadata fields are not a general-purpose sanitisation boundary.
+
+### Planned adapters
+
 Implement providers in this order:
 
 1. One OpenAI-compatible API-key adapter to prove streaming, cancellation and tool calls.
@@ -93,21 +119,39 @@ Credentials use Keychain with `kSecAttrAccessibleWhenUnlockedThisDeviceOnly` by 
 
 ## Persistence strategy
 
-SwiftData is appropriate for foundation product records and searchable metadata. Use separate persistent concepts for:
+SwiftData is the current record store. `VeyraSchemaV1` preserves the three original project, conversation and task model shapes. `VeyraSchemaV2` declares twelve models: `VeyraProject`, `Conversation`, `AgentTask`, `Message`, `Attachment`, `ProviderAccount`, `ModelSelection`, `AgentRun`, `AgentEvent`, `ToolInvocation`, `ApprovalRecord` and `CredentialCleanup`. Public model aliases point to V2. `CredentialCleanup` is a durable outbox record for Keychain references that must be removed after a cross-store operation.
 
-- projects and project configuration;
-- conversations, messages and attachments;
-- agent runs, steps, tool calls and approvals;
-- provider accounts without secrets;
-- memory records and provenance;
-- permissions and audit events;
-- synchronisation metadata and tombstones.
+`VeyraMigrationPlan` uses a custom V1-to-V2 stage. After migration it resolves legacy conversation/task `projectID` values against existing projects and fills the new relationships and inverses. Unmatched IDs remain stored without inventing a project. On-disk tests seed both an independently defined released unversioned Phase 0 schema and explicit V1, release seed containers, reopen through the migration plan, verify original data and relationships, perform new CRUD, reopen again and verify cascades. This is evidence for those fixtures, not every future or corrupted store.
 
-Large files belong in a versioned directory under Application Support, referenced by stable identifiers. Writes should use atomic replacement. Project directories must never be inferred directly from user-provided names.
+### Repository boundary
 
-Before the schema grows, add a `SchemaV1` versioned schema and migration plan. Enabling CloudKit later imposes model constraints and must be tested separately rather than assumed.
+`@MainActor` protocols cover projects, conversations, messages, provider accounts and agent runs. `SwiftDataRepository` owns a private context with autosave disabled, returns immutable Sendable records, validates related IDs and UUID-form credential references, and saves mutations explicitly. Failed saves roll back, discard the failed private context and replace it with a fresh autosave-disabled context before throwing fixed `RepositoryError` values. Read-only failure tests verify same-repository, fresh-context and reopened-store reads. Complete project enumeration has no silent 500-record cap; provider-reference replacement validates stored metadata before mutation. It is not a repository for every V2 record and has not replaced direct SwiftData access in the views. A run-state update is persistence, not orchestration.
+
+### Relationship and deletion ownership
+
+| Deleted owner | Cascaded database records |
+|---|---|
+| Project | Its conversations, tasks, attachments and model selections, plus descendants of owned conversations |
+| Conversation | Its messages, attachments, agent runs and model selections |
+| Provider account | Its model selections, not project/conversation scope owners |
+| Agent run | Its events, tool invocations and approvals |
+| Tool invocation | Its approvals, not the parent run |
+
+Leaf deletion preserves parent records and nullifies inverse references. Cascades follow relationships, not arbitrary matching UUID fields. Records can be standalone; migration retains orphan IDs. Attachment rows may belong to both a project and a conversation, so deleting either owner cascades those rows. This graph is not a complete future workspace-retention policy.
+
+### Attachment and credential lifecycles
+
+`AttachmentFileStore` is an actor with a default root at `Application Support/VEYRA/Attachments`. Filenames are lowercase UUIDs with an `.attachment` extension, never user names. Writes use atomic replacement with complete-file-protection options and return byte counts and SHA-256 digests. Reads do not automatically verify the stored digest. Root checks, regular-file type checks and single-hard-link checks reject observed symlinks, hardlinks, directories and unsafe root substitutions. I/O is still path based: checks and subsequent reads/writes/deletes are not one race-free operation, leaving a time-of-check/time-of-use risk.
+
+Orphan cleanup accepts an explicit retained-ID set and only considers canonical attachment filenames. It preserves unrelated/malformed names; it is not scheduled or connected to database deletion. Database cascades do not delete bytes, and file writes do not create attachment rows. Callers must coordinate metadata, file deletion, failed-write cleanup and retention. This is an attachment primitive, not a project file browser, importer or permission-scoped workspace.
+
+`KeychainCredentialStore` is a separate actor using real Security CRUD, non-secret status checks, update/replace and explicit deletion APIs. Provider accounts store only opaque credential references, never credential values. `ProviderCredentialCoordinator` owns the user-facing account lifecycle: it persists an orphan-cleanup journal before writing a new Keychain item, commits account-reference changes and cleanup intent in one SwiftData save, then retries old or orphaned-item deletion. It treats only missing Keychain items as idempotent absence; locked, unavailable and other failures leave durable cleanup work. Settings exposes account metadata, credential state, add, replace, remove-credential and delete-account actions without exposing references or secret values. The coordinator does not coordinate attachment bytes, and the existing attachment TOCTOU and stale-retention limitations remain.
+
+Future persistence concepts include memory provenance, permission grants, sync metadata and tombstones. CloudKit and encrypted export/import are not implemented and require separate schema and migration validation.
 
 ## Permission system
+
+This section and the memory, browser, background and backup sections below describe target behaviour. Persisted approval/event records and static Settings labels do not implement these services.
 
 Permissions are evaluated against subject, resource, action and context:
 
@@ -158,6 +202,20 @@ Ship local-only first. Add encrypted, versioned export/import before cloud sync.
 
 ## Testing strategy
 
+### Recorded Phase 1 evidence
+
+Hosted run `48019206298` at `37d132f4911d7699d03d70b6779d1ab3c7de9b4d` executed 89 tests: 88 passed and one attachment-protection test failed with two simulator file-protection metadata assertions. That historical run failed; it is superseded by the passing recovery below, not reclassified as a success. Migration fixtures, repository/relationship tests, provider-contract tests and real Security Keychain CRUD did execute and pass in that run. The Keychain evidence is not merely status mapping, but it remains ad-hoc-signed simulator evidence, not physical-device locked-state or protection proof.
+
+Current source at `b8ecad03cd4d0eebff122d52ae6679bdc753dc53` retains that storage-policy distinction, removes the repository's silent 500-project cap, validates existing provider metadata before credential-reference mutation, and replaces the repository context after a failed save. Hosted run `48051336972` passed at that exact revision: 95 tests executed, zero failures and zero skipped, plus Foundation-only typecheck, unsigned device Release build and IPA artifact verification. Run `48049660621` previously executed 93 tests with one failed rollback regression; the latest run proves the targeted recovery. Historical fixtures use unique temporary directories retained for test-host/OS cleanup; no unlink warnings were found. The editable-model checksum diagnostic remains. See `handover.md` for suite counts, artifact hash and device/security limits. PR #3 remains unmerged; Phase 2 has not started.
+
+### Credential lifecycle closure
+
+V1/V2 are frozen; V3 adds a durable credential-cleanup outbox and permits accounts without credentials. The app constructs one Keychain actor, one coordinator and one presentation model. Settings exposes add, replace/restore, remove-credential and delete-account actions without networking. Cleanup intent precedes new secret writes; metadata-reference changes and old-reference cleanup are saved together. An operation gate prevents recovery racing suspended mutations. Startup/list/pre-post mutation/explicit recovery is idempotent and never deletes a live reference.
+
+Migration, lifecycle and presentation tests passed in hosted run [48296593887](https://github.com/shplash/Veyra/actions/runs/48296593887) at `1bf4b78` (145 tests, 0 failed, 0 skipped). Attachment deletion, path TOCTOU, stale pruning snapshots, legacy ownership and release replacement remain separate findings tracked in the security model. No Phase 2 adapter, provider request, workflow change or ownership reassignment is included.
+
+### Continuing coverage requirements
+
 - **Unit:** reducers/state machines, capability mapping, context budgeting, permission evaluation and migrations.
 - **Contract:** provider fixtures and malformed-stream cases without live secrets.
 - **Integration:** ephemeral SwiftData store, Keychain wrapper, file storage and mocked URLProtocol.
@@ -166,6 +224,8 @@ Ship local-only first. Add encrypted, versioned export/import before cloud sync.
 - **Live verification:** manually gated tests using developer credentials, never part of default CI.
 
 ## Near-term implementation sequence
+
+The sequence is unchanged. Steps 1–3 now have Phase 1 foundation implementations; the current foundation recovery gates passed as recorded above; review and merge remain separate decisions. Steps 4 onward remain future work, not enabled capabilities.
 
 1. Formalise versioned schemas and repositories around the foundation models.
 2. Add Keychain credential storage and its tests.

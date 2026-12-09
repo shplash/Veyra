@@ -1,7 +1,6 @@
 import Foundation
-import SwiftData
 
-enum AgentTaskStatus: String, CaseIterable, Codable {
+enum AgentTaskStatus: String, CaseIterable, Codable, Sendable {
     case queued
     case running
     case waitingForApproval
@@ -21,39 +20,13 @@ enum AgentTaskStatus: String, CaseIterable, Codable {
     }
 }
 
-@Model
-final class AgentTask {
-    @Attribute(.unique) var id: UUID
-    var title: String
-    var statusRawValue: String
-    var projectID: UUID?
-    var createdAt: Date
-    var updatedAt: Date
-    var errorMessage: String?
-
-    var status: AgentTaskStatus {
-        get { AgentTaskStatus(rawValue: statusRawValue) ?? .failed }
-        set {
-            statusRawValue = newValue.rawValue
-            updatedAt = .now
-        }
-    }
-
-    init(
-        id: UUID = UUID(),
-        title: String,
-        status: AgentTaskStatus = .queued,
-        projectID: UUID? = nil,
-        createdAt: Date = .now,
-        updatedAt: Date = .now,
-        errorMessage: String? = nil
-    ) {
-        self.id = id
-        self.title = title
-        self.statusRawValue = status.rawValue
-        self.projectID = projectID
-        self.createdAt = createdAt
-        self.updatedAt = updatedAt
-        self.errorMessage = errorMessage
-    }
-}
+typealias AgentTask = VeyraSchemaV3.AgentTask
+typealias Message = VeyraSchemaV3.Message
+typealias Attachment = VeyraSchemaV3.Attachment
+typealias ProviderAccount = VeyraSchemaV3.ProviderAccount
+typealias ModelSelection = VeyraSchemaV3.ModelSelection
+typealias AgentRun = VeyraSchemaV3.AgentRun
+typealias AgentEvent = VeyraSchemaV3.AgentEvent
+typealias ToolInvocation = VeyraSchemaV3.ToolInvocation
+typealias ApprovalRecord = VeyraSchemaV3.ApprovalRecord
+typealias CredentialCleanup = VeyraSchemaV3.CredentialCleanup

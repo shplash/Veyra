@@ -98,14 +98,23 @@ jobs:
 
           printf 'Resolve simulator\t%s\n' "$(($(date +%s) - start))" >> "$TIMING_FILE"
 
+      - name: Typecheck provider contracts independently
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcrun swiftc -typecheck -swift-version 6 -strict-concurrency=complete \
+            -target "$(uname -m)-apple-ios18.0-simulator" \
+            -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" \
+            Veyra/Providers/ProviderContracts.swift
+
       - name: Run VeyraTests
         shell: bash
         run: |
           set -o pipefail
           start=$(date +%s)
 
-          # Three small test cases do not benefit from cloned simulators or
-          # multiple workers, and cloning dominates the runtime.
+          # Serial execution avoids unnecessary simulator clones and keeps
+          # persistence and Security-framework diagnostics on one test host.
           xcodebuild \
             -project Veyra.xcodeproj \
             -scheme Veyra \
@@ -115,12 +124,28 @@ jobs:
             -resultBundlePath "$TEST_RESULT_BUNDLE" \
             -parallel-testing-enabled NO \
             -maximum-parallel-testing-workers 1 \
-            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGN_IDENTITY="-" \
+            CODE_SIGNING_ALLOWED=YES \
             test 2>&1 | tee build/xcodebuild-test.log
           STATUS=$?
 
           printf 'Run VeyraTests\t%s\n' "$(($(date +%s) - start))" >> "$TIMING_FILE"
           exit "$STATUS"
+
+      - name: Verify executed test counts
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcrun xcresulttool get --legacy --format json --path "$TEST_RESULT_BUNDLE" > build/test-results.json
+          python3 -c '
+          import json
+          data = json.load(open("build/test-results.json"))
+          results = [action.get("actionResult", {}).get("metrics", {}) for action in data.get("actions", {}).get("_values", [])]
+          counts = {key: sum(int(result.get(key, {}).get("_value", 0)) for result in results) for key in ["testsCount", "testsFailedCount", "testsSkippedCount"]}
+          print(counts)
+          if counts["testsCount"] <= 0 or counts["testsFailedCount"] != 0 or counts["testsSkippedCount"] != 0:
+              raise SystemExit("A nonempty, fully executed passing test suite is required")
+          '
 
       - name: Build unsigned Release app
         shell: bash
@@ -218,8 +243,8 @@ jobs:
 
           cat "$TIMING_FILE"
 
-      - name: Upload diagnostic logs on failure
-        if: failure()
+      - name: Upload test and build evidence
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: phase-0-diagnostics-${{ github.run_number }}
@@ -228,6 +253,7 @@ jobs:
             build/*.xcresult
             build/ipa-contents.txt
             build/ci-stage-timings.tsv
+            build/test-results.json
           if-no-files-found: ignore
           retention-days: 7
 

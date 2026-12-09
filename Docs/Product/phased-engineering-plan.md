@@ -26,9 +26,7 @@ The repository currently contains a native SwiftUI application foundation with f
 
 The following limitations are recorded in `handover.md` and `Docs/Product/feature-matrix.md`:
 
-- The Xcode project has not yet been built or tested on a Mac.
-- The three authored model tests have not been run.
-- There is no GitHub Actions workflow in VEYRA.
+- Hosted CI run `48296593887` at `1bf4b78` (macOS 15, Xcode 16) built and tested the project: 145 tests executed, 0 failed, 0 skipped; Foundation-only typecheck and unsigned Release build passed. No physical-device or locked-device Keychain run has been performed.
 - Provider authentication, model discovery and streaming are not implemented.
 - The chat interface does not send real model requests.
 - The agent engine, tool registry and permission evaluator are not implemented.
