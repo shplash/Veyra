@@ -99,6 +99,17 @@ protocol MessageRepository {
     func deleteMessage(id: UUID) throws
 }
 
+struct ConversationModelChoice: Equatable, Sendable {
+    let accountID: UUID
+    let modelIdentifier: String
+}
+
+@MainActor
+protocol ConversationModelSelectionRepository {
+    func conversationModelChoice(conversationID: UUID) throws -> ConversationModelChoice?
+    func setConversationModelChoice(conversationID: UUID, accountID: UUID, modelIdentifier: String) throws
+}
+
 @MainActor
 protocol ProviderAccountRepository {
     func createProviderAccount(
@@ -120,9 +131,11 @@ protocol AgentRunRepository {
 }
 
 @MainActor
-final class SwiftDataRepository: ProjectRepository, ConversationRepository, MessageRepository, ProviderAccountRepository, AgentRunRepository, CredentialLifecycleMetadataStore {
+final class SwiftDataRepository: ProjectRepository, ConversationRepository, MessageRepository, ConversationModelSelectionRepository, ProviderAccountRepository, AgentRunRepository, CredentialLifecycleMetadataStore {
     private var context: ModelContext
     private let now: @Sendable () -> Date
+
+    var containerForTesting: ModelContainer { context.container }
 
     init(container: ModelContainer, now: @escaping @Sendable () -> Date = { .now }) {
         context = ModelContext(container)
@@ -464,6 +477,35 @@ final class SwiftDataRepository: ProjectRepository, ConversationRepository, Mess
         }
     }
 
+    func commitAccountDetailsUpdate(accountID: UUID, displayName: String, baseURL: URL?) throws -> ProviderAccountRecord {
+        guard let model = try providerModel(id: accountID) else {
+            throw CredentialLifecycleStoreError.invalidAccount
+        }
+        _ = try providerRecord(model)
+        let trimmedName = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty else {
+            throw CredentialLifecycleStoreError.invalidAccount
+        }
+        if let baseURL {
+            do {
+                try CustomProviderURL.validate(baseURL)
+            } catch {
+                throw CredentialLifecycleStoreError.invalidAccount
+            }
+        }
+        model.displayName = trimmedName
+        model.baseURLString = baseURL?.absoluteString
+        model.updatedAt = now()
+        do {
+            try saveCredentialLifecycle()
+            return try providerRecord(model)
+        } catch let error as CredentialLifecycleStoreError {
+            throw error
+        } catch {
+            throw CredentialLifecycleStoreError.persistenceFailed
+        }
+    }
+
     func commitCredentialAccountDeletion(accountID: UUID, oldReference: String?) throws {
         guard let model = try providerModel(id: accountID) else {
             throw CredentialLifecycleStoreError.invalidAccount
@@ -520,6 +562,44 @@ final class SwiftDataRepository: ProjectRepository, ConversationRepository, Mess
 
     private func cleanupModel(id: UUID) throws -> VeyraSchemaV3.CredentialCleanup? {
         var descriptor = FetchDescriptor<VeyraSchemaV3.CredentialCleanup>(predicate: #Predicate { $0.id == id })
+        descriptor.fetchLimit = 1
+        return try fetch(descriptor).first
+    }
+
+    func conversationModelChoice(conversationID: UUID) throws -> ConversationModelChoice? {
+        guard let selection = try conversationSelectionModel(conversationID: conversationID),
+              let accountID = selection.account?.id else { return nil }
+        return ConversationModelChoice(accountID: accountID, modelIdentifier: selection.modelIdentifier)
+    }
+
+    func setConversationModelChoice(conversationID: UUID, accountID: UUID, modelIdentifier: String) throws {
+        let trimmed = modelIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw RepositoryError.invalidRelationship }
+        guard let conversation = try conversationModel(id: conversationID),
+              let account = try providerModel(id: accountID) else {
+            throw RepositoryError.invalidRelationship
+        }
+        if let existing = try conversationSelectionModel(conversationID: conversationID) {
+            existing.modelIdentifier = trimmed
+            existing.account = account
+            existing.selectedAt = now()
+        } else {
+            context.insert(ModelSelection(
+                modelIdentifier: trimmed,
+                scope: .conversation,
+                selectedAt: now(),
+                account: account,
+                conversation: conversation
+            ))
+        }
+        try save()
+    }
+
+    private func conversationSelectionModel(conversationID: UUID) throws -> ModelSelection? {
+        let scope = ModelSelectionScope.conversation.rawValue
+        var descriptor = FetchDescriptor<ModelSelection>(
+            predicate: #Predicate { $0.conversation?.id == conversationID && $0.scopeRawValue == scope }
+        )
         descriptor.fetchLimit = 1
         return try fetch(descriptor).first
     }

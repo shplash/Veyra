@@ -224,6 +224,194 @@ final class CredentialLifecycleTests: XCTestCase {
         XCTAssertEqual(deleteCount, 0)
     }
 
+    private func configuration(name: String, url: String?, provider: ProviderID = .custom) throws -> ProviderAccountConfiguration {
+        try ProviderAccountConfiguration(provider: provider, displayName: name, baseURL: url.flatMap(URL.init(string:)))
+    }
+
+    func testRenamingAndSameOriginPathChangeKeepsTheCredentialUntouched() async throws {
+        let metadata = CredentialLifecycleMetadataFake()
+        let keychain = FakeCredentialStore()
+        let reference = "88888888-8888-4888-8888-888888888881"
+        let account = try metadata.insertAccount(configuration: makeConfiguration(), reference: reference)
+        await keychain.seed(Data("synthetic-details".utf8), reference: reference)
+        let coordinator = ProviderCredentialCoordinator(metadata: metadata, keychain: keychain)
+
+        let result = try await coordinator.updateAccountDetails(
+            accountID: account.id,
+            configuration: configuration(name: "Renamed", url: "https://API.example.test:443/v2")
+        )
+
+        XCTAssertFalse(result.cleanupPending)
+        XCTAssertEqual(metadata.accounts[account.id]?.displayName, "Renamed")
+        XCTAssertEqual(metadata.accounts[account.id]?.baseURL?.absoluteString, "https://API.example.test:443/v2")
+        XCTAssertEqual(metadata.accounts[account.id]?.credentialReference, reference)
+        let secret = await keychain.secret(for: reference)
+        XCTAssertEqual(secret, Data("synthetic-details".utf8))
+        let createCount = await keychain.createCallCount()
+        let deleteCount = await keychain.deleteCallCount()
+        XCTAssertEqual(createCount, 0)
+        XCTAssertEqual(deleteCount, 0)
+    }
+
+    func testChangingHostWithACredentialIsRefusedAndChangesNothing() async throws {
+        let metadata = CredentialLifecycleMetadataFake()
+        let keychain = FakeCredentialStore()
+        let reference = "88888888-8888-4888-8888-888888888882"
+        let account = try metadata.insertAccount(configuration: makeConfiguration(), reference: reference)
+        let coordinator = ProviderCredentialCoordinator(metadata: metadata, keychain: keychain)
+
+        for target in [
+            "https://other.example.test/v1",
+            "https://api.example.test:8443/v1",
+            nil
+        ] as [String?] {
+            do {
+                _ = try await coordinator.updateAccountDetails(
+                    accountID: account.id,
+                    configuration: configuration(name: "Changed", url: target)
+                )
+                XCTFail("Expected host change refusal for \(target ?? "nil")")
+            } catch {
+                XCTAssertEqual(error as? CredentialLifecycleError, .hostChangeRequiresCredentialRemoval)
+            }
+        }
+
+        XCTAssertEqual(metadata.accounts[account.id]?.displayName, "Synthetic account")
+        XCTAssertEqual(metadata.accounts[account.id]?.baseURL?.absoluteString, "https://api.example.test/v1")
+        XCTAssertEqual(metadata.accounts[account.id]?.credentialReference, reference)
+    }
+
+    func testHostCanChangeAfterTheCredentialIsRemovedAndNeverReachesTheNewHostWithTheOldKey() async throws {
+        let metadata = CredentialLifecycleMetadataFake()
+        let keychain = FakeCredentialStore()
+        let reference = "88888888-8888-4888-8888-888888888883"
+        let account = try metadata.insertAccount(configuration: makeConfiguration(), reference: reference)
+        await keychain.seed(Data("synthetic-old-host-key".utf8), reference: reference)
+        let coordinator = ProviderCredentialCoordinator(metadata: metadata, keychain: keychain)
+
+        _ = try await coordinator.removeCredential(accountID: account.id)
+        let result = try await coordinator.updateAccountDetails(
+            accountID: account.id,
+            configuration: configuration(name: "Moved", url: "https://other.example.test/v1")
+        )
+
+        XCTAssertFalse(result.cleanupPending)
+        XCTAssertEqual(metadata.accounts[account.id]?.baseURL?.host, "other.example.test")
+        XCTAssertNil(metadata.accounts[account.id]?.credentialReference ?? nil)
+        let leftover = await keychain.secret(for: reference)
+        XCTAssertNil(leftover)
+    }
+
+    func testAccountWithoutCredentialMayChangeHostFreely() async throws {
+        let metadata = CredentialLifecycleMetadataFake()
+        let account = try metadata.insertAccount(configuration: makeConfiguration(), reference: nil)
+        let coordinator = ProviderCredentialCoordinator(metadata: metadata, keychain: FakeCredentialStore())
+
+        _ = try await coordinator.updateAccountDetails(
+            accountID: account.id,
+            configuration: configuration(name: "Free", url: "https://elsewhere.example.test")
+        )
+
+        XCTAssertEqual(metadata.accounts[account.id]?.baseURL?.host, "elsewhere.example.test")
+    }
+
+    func testDetailsUpdateRejectsUnknownAccountAndProviderMismatch() async throws {
+        let metadata = CredentialLifecycleMetadataFake()
+        let account = try metadata.insertAccount(configuration: makeConfiguration(), reference: nil)
+        let coordinator = ProviderCredentialCoordinator(metadata: metadata, keychain: FakeCredentialStore())
+
+        do {
+            _ = try await coordinator.updateAccountDetails(accountID: UUID(), configuration: configuration(name: "X", url: nil))
+            XCTFail("Expected invalid account")
+        } catch {
+            XCTAssertEqual(error as? CredentialLifecycleError, .invalidAccount)
+        }
+        do {
+            _ = try await coordinator.updateAccountDetails(
+                accountID: account.id,
+                configuration: configuration(name: "X", url: nil, provider: .openAI)
+            )
+            XCTFail("Expected provider mismatch")
+        } catch {
+            XCTAssertEqual(error as? CredentialLifecycleError, .invalidAccount)
+        }
+        XCTAssertEqual(metadata.accounts[account.id]?.providerIdentifier, ProviderID.custom.rawValue)
+    }
+
+    func testDetailsCommitFailureLeavesAccountAndCredentialUnchanged() async throws {
+        let metadata = CredentialLifecycleMetadataFake()
+        let reference = "88888888-8888-4888-8888-888888888884"
+        let account = try metadata.insertAccount(configuration: makeConfiguration(), reference: reference)
+        metadata.failDetailsCommit = true
+        let coordinator = ProviderCredentialCoordinator(metadata: metadata, keychain: FakeCredentialStore())
+
+        do {
+            _ = try await coordinator.updateAccountDetails(
+                accountID: account.id,
+                configuration: configuration(name: "Nope", url: "https://api.example.test/v1")
+            )
+            XCTFail("Expected persistence failure")
+        } catch {
+            XCTAssertEqual(error as? CredentialLifecycleError, .persistenceFailed)
+        }
+        XCTAssertEqual(metadata.accounts[account.id]?.displayName, "Synthetic account")
+        XCTAssertEqual(metadata.accounts[account.id]?.credentialReference, reference)
+    }
+
+    func testDetailsUpdateIsRejectedWhileAnotherOperationIsInProgress() async throws {
+        let metadata = CredentialLifecycleMetadataFake()
+        let keychain = FakeCredentialStore()
+        let account = try metadata.insertAccount(configuration: makeConfiguration(), reference: nil)
+        let coordinator = ProviderCredentialCoordinator(metadata: metadata, keychain: keychain)
+        await keychain.suspendNextCreate()
+        let suspended = Task { try await coordinator.replaceCredential(accountID: account.id, secret: Data("synthetic".utf8)) }
+        await keychain.waitForCreateStart()
+
+        do {
+            _ = try await coordinator.updateAccountDetails(accountID: account.id, configuration: configuration(name: "Busy", url: nil))
+            XCTFail("Expected busy")
+        } catch {
+            XCTAssertEqual(error as? CredentialLifecycleError, .busy)
+        }
+        await keychain.resumeCreate()
+        _ = try await suspended.value
+    }
+
+    func testDiskBackedDetailsUpdatePersistsAcrossReopenAndKeepsTheCredentialReference() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("veyra.store")
+        let keychain = FakeCredentialStore()
+        let (accountID, reference) = try await createDiskBackedAccount(storeURL: storeURL, keychain: keychain)
+
+        do {
+            let container = try VeyraPersistence.makeContainer(storeURL: storeURL)
+            let coordinator = ProviderCredentialCoordinator(metadata: SwiftDataRepository(container: container), keychain: keychain)
+            _ = try await coordinator.updateAccountDetails(
+                accountID: accountID,
+                configuration: configuration(name: "  Persisted  ", url: "https://api.example.test/v9")
+            )
+            do {
+                _ = try await coordinator.updateAccountDetails(
+                    accountID: accountID,
+                    configuration: configuration(name: "Rejected", url: "https://moved.example.test")
+                )
+                XCTFail("Expected host change refusal")
+            } catch {
+                XCTAssertEqual(error as? CredentialLifecycleError, .hostChangeRequiresCredentialRemoval)
+            }
+        }
+
+        let reopened = SwiftDataRepository(container: try VeyraPersistence.makeContainer(storeURL: storeURL))
+        let stored = try XCTUnwrap(try reopened.credentialAccount(id: accountID))
+        XCTAssertEqual(stored.displayName, "Persisted")
+        XCTAssertEqual(stored.baseURL?.absoluteString, "https://api.example.test/v9")
+        XCTAssertEqual(stored.credentialReference, reference)
+        let secret = await keychain.secret(for: reference)
+        XCTAssertEqual(secret, Data("synthetic-disk-account".utf8))
+    }
+
     func testRemovingAccountWithSharedLegacyReferencePreservesOtherAccountCredential() async throws {
         let metadata = CredentialLifecycleMetadataFake()
         let reference = "44444444-4444-4444-8444-444444444444"
@@ -840,6 +1028,7 @@ private final class CredentialLifecycleMetadataFake: CredentialLifecycleMetadata
     var failRemovalCommit = false
     var failDeletionCommit = false
     var failCleanupRemoval = false
+    var failDetailsCommit = false
 
     func credentialAccounts() throws -> [ProviderAccountRecord] {
         accounts.values.sorted { $0.displayName < $1.displayName }
@@ -927,6 +1116,22 @@ private final class CredentialLifecycleMetadataFake: CredentialLifecycleMetadata
         accounts[accountID] = updated
         let cleanup = PendingCredentialCleanup(id: UUID(), credentialReference: oldReference, createdAt: .now)
         pending[cleanup.id] = cleanup
+        return updated
+    }
+
+    func commitAccountDetailsUpdate(accountID: UUID, displayName: String, baseURL: URL?) throws -> ProviderAccountRecord {
+        if failDetailsCommit { throw CredentialLifecycleStoreError.persistenceFailed }
+        guard let current = accounts[accountID] else { throw CredentialLifecycleStoreError.invalidAccount }
+        let updated = ProviderAccountRecord(
+            id: current.id,
+            providerIdentifier: current.providerIdentifier,
+            displayName: displayName,
+            baseURL: baseURL,
+            credentialReference: current.credentialReference,
+            createdAt: current.createdAt,
+            updatedAt: .now
+        )
+        accounts[accountID] = updated
         return updated
     }
 

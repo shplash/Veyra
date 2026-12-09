@@ -83,6 +83,26 @@ enum CustomProviderURL {
     }
 }
 
+extension CustomProviderURL {
+    static func sameOrigin(_ lhs: URL?, _ rhs: URL?) -> Bool {
+        switch (lhs, rhs) {
+        case (nil, nil):
+            return true
+        case let (lhs?, rhs?):
+            return origin(of: lhs) == origin(of: rhs)
+        default:
+            return false
+        }
+    }
+
+    private static func origin(of url: URL) -> String {
+        let scheme = url.scheme?.lowercased() ?? ""
+        let host = url.host?.lowercased() ?? ""
+        let port = url.port ?? (scheme == "https" ? 443 : 80)
+        return "\(scheme)://\(host):\(port)"
+    }
+}
+
 enum CatalogueProvenance: Equatable, Codable, Sendable {
     case providerAPI(retrievedAt: Date)
     case verifiedDocumentation(sourceURL: URL, verifiedAt: Date)
@@ -213,6 +233,7 @@ enum Retryability: String, Equatable, Codable, Sendable {
 }
 
 enum ProviderErrorKind: String, Equatable, Codable, Sendable {
+    case credentialUnavailable
     case authentication
     case authorisation
     case invalidRequest
@@ -227,6 +248,7 @@ enum ProviderErrorKind: String, Equatable, Codable, Sendable {
 
     var safeMessage: String {
         switch self {
+        case .credentialUnavailable: "The provider credential is unavailable."
         case .authentication: "The provider rejected the credential."
         case .authorisation: "The provider denied access."
         case .invalidRequest: "The provider could not accept the request."

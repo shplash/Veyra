@@ -1,6 +1,41 @@
 # VEYRA Handover
 
-## Current handover — Phase 1 credential lifecycle closure, 8 December 2026
+## Phase 2 status — 9 December 2026 (branch `feat/phase-2-provider-streaming`)
+
+- **Base:** `f9fa2a8`, the documentation head of PR #3 (not merged when this branch was cut). Phase 1 history is unchanged.
+- **Stage A, adapter and SSE parser:** `686eb7d`, fixed by `81248d7` and `5964d29`. Hosted run [48306041773](https://github.com/shplash/Veyra/actions/runs/48306041773) at `5964d29`: 190 tests, 0 failed, 45 of them new. Both earlier failures were mistakes in the test mock, not the adapter.
+- **Stage A review:** independent Nemotron 3 Ultra review plus my own check against the SSE specification. Its one claimed defect (a NUL-containing `id` should reset the last event ID) was wrong, because the specification says such a field is ignored; the code is correct and is now pinned by a test. Redirect refusal was reasoned about rather than tested, so a real-redirect test was added (`a740195`).
+- **Stage B, details editing:** `211b322` adds `updateAccountDetails` through the existing coordinator, gate and SwiftData store. Hosted run [48309439475](https://github.com/shplash/Veyra/actions/runs/48309439475) at `211b322`: 207 tests, 0 failed. A host (origin) change is refused while a credential exists, so a stored key can never be redirected to a new host; remove the credential first.
+- **Not implemented:** connection test, model discovery, favourite/default model, non-streaming requests, retry policy, chat integration (Stage C).
+- **Not verified:** any live provider request, device behaviour, rendered UI, or real-Keychain reads by the adapter.
+- **Known limits:** the adapter keeps a stream's key only in memory for one request; a `Content-Type` of JSON on a 2xx response is rejected; error bodies are never read or surfaced.
+- **CI workflow experiment:** branch `ci/boot-simulator-before-tests` (`d3f4cfe`) is isolated and unmerged; measurements are not conclusive.
+
+## Phase 2 Stage C and consolidation — 9 December 2026
+
+- **CI:** hosted run [48334090751](https://github.com/shplash/Veyra/actions/runs/48334090751) at `05f31ab`: 261 tests executed, 0 failed, 19 new (`ChatLifecycleTests`); build 31 and later launched in LiveContainer.
+- **Branch:** `feat/phase-2-provider-streaming`; the icon is included (`4a7d585`, same asset as PR #4).
+- **Chat integration:** `ChatSessionModel` streams into persisted conversations. The user message is saved before the request; the assistant reply is saved once when the stream ends, is stopped, or fails with partial text. Stop, Retry and Regenerate are available. Regenerate keeps the old reply until a replacement is saved, so a failed regeneration never loses it.
+- **Network hang:** a stall watchdog ends a stream that produces no events for 120 s (`ProviderErrorKind.timeout`, retryable), keeps partial text and cancels the underlying request. The adapter's URLSession `timeoutInterval` covers connection and idle time only; the watchdog is the application-level bound. Any event resets it, so a slow but live stream is not cut off.
+- **Tab switching:** the earlier `onDisappear { stop() }` was removed. Sessions now live in `ChatServices`, so a stream continues and is saved when the user leaves the conversation, and returning reattaches to the same running session. Idle sessions of other conversations are released; streaming ones are kept. Deleting a conversation from the list stops and discards its session first.
+- **Model choice:** account and model are remembered per conversation in the existing `ModelSelection` record (conversation scope). No schema change.
+- **Startup:** `fatalError` replaced by a diagnostic screen. The store is opened at an explicit `Library/Application Support/default.store`. The screen offers a confirmed "Move local data aside" action that moves (never deletes) the store files. In LiveContainer on iOS 27.0.1 build 31 launched (user-confirmed). The root cause of the earlier failure was NOT isolated; the likeliest explanation is SwiftData's default store location under LiveContainer's redirected home, which is unproven.
+- **Review:** an independent Nemotron 3 Ultra review made four claims. Producer-not-terminated and double-persist were contradicted by a passing test and by main-actor sequencing; the tab-switch claim was correct and is fixed; the network-hang claim is addressed by the watchdog.
+- **Not verified:** any live provider request, streaming against a real endpoint, rendered chat UI, behaviour on a physical device other than the LiveContainer launch above, long-conversation performance, context-window limits (history is sent in full).
+- **Known limits:** no model discovery (the model is a free-text identifier), no connection test, no conversation rename/search/pin/export, no system prompt, no token usage display, no tool calls (a tool-call-only response is reported as unsupported).
+
+## Phase 2 completion batch — 9 December 2026 (commit `e6814c7`, CI NOT YET CONFIRMED)
+
+- **Status of evidence:** hosted run 48336551979 at `e6814c7` was cancelled while queued (no runner started it) and re-run; at the time of writing it had not completed. Treat everything below as implemented but UNVERIFIED until a run passes. The previous commit `05f31ab` passed 261 tests (run 48334090751).
+- **Model discovery:** `OpenAICompatibleAdapter.listModels()` calls `GET {base}/models` with the stored key. Body capped at 2 MB, at most 2,000 identifiers, each at most 200 characters with no control characters, duplicates removed, natural sort. Redirects are refused. Errors use the same safe messages as chat; response bodies are never surfaced.
+- **Connection test:** `testConnection()` runs the model listing and returns `ConnectionTestResult`. It proves reachability and that the key is accepted by `/models`; it does not prove chat access for any model.
+- **Chat UI:** a menu beside the model field refreshes the list, tests the connection and picks a model. The field stays free text, so providers without `/models` still work. A result that arrives after the user switched account is discarded.
+- **Conversations:** search (case and diacritic insensitive) and rename (whitespace collapsed, 120 characters). Deleting from a filtered list deletes the visible row.
+- **Tests added (not yet run in CI):** `ModelDiscoveryTests.swift` (adapter listing, limits, redirect, errors, cancellation; chat-model discovery and stale results; title and filter helpers).
+- **Independent review:** a Nemotron 3 Ultra review of this batch timed out before reporting; there are no findings from it. No independent review of this batch exists.
+- **Still not implemented:** favourites and default model, system prompt, usage display, context budgeting, non-streaming requests, retry policy, tool calls, conversation pinning or export.
+
+## Phase 1 handover — credential lifecycle closure, 8 December 2026
 
 - **Repository:** `https://github.com/shplash/Veyra` (private); default branch `main`.
 - **Working branch:** `feat/phase-1-foundation`.

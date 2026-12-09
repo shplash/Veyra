@@ -6,6 +6,7 @@ import Observation
 final class ProviderAccountsModel: CustomStringConvertible, CustomDebugStringConvertible {
     @ObservationIgnored private let service: any ProviderAccountManaging
     private var editingAccountID: UUID?
+    private var editingDetailsAccountID: UUID?
 
     private(set) var accounts: [ProviderAccountSummary] = []
     private(set) var isBusy = false
@@ -27,6 +28,10 @@ final class ProviderAccountsModel: CustomStringConvertible, CustomDebugStringCon
 
     var isReplacingCredential: Bool {
         editingAccountID != nil
+    }
+
+    var isEditingDetails: Bool {
+        editingDetailsAccountID != nil
     }
 
     nonisolated var description: String {
@@ -103,6 +108,7 @@ final class ProviderAccountsModel: CustomStringConvertible, CustomDebugStringCon
         guard !isBusy else { return }
         clearEditorFields()
         editingAccountID = nil
+        editingDetailsAccountID = nil
         isEditorPresented = true
     }
 
@@ -117,12 +123,29 @@ final class ProviderAccountsModel: CustomStringConvertible, CustomDebugStringCon
         providerIdentifier = account.providerIdentifier
         baseURLText = account.baseURL?.absoluteString ?? ""
         editingAccountID = account.id
+        editingDetailsAccountID = nil
+        isEditorPresented = true
+    }
+
+    func beginEditingDetails(accountID: UUID) {
+        guard !isBusy else { return }
+        guard let account = accounts.first(where: { $0.id == accountID }) else {
+            errorMessage = CredentialLifecycleError.invalidAccount.localizedDescription
+            return
+        }
+        clearEditorFields()
+        accountName = account.displayName
+        providerIdentifier = account.providerIdentifier
+        baseURLText = account.baseURL?.absoluteString ?? ""
+        editingAccountID = nil
+        editingDetailsAccountID = account.id
         isEditorPresented = true
     }
 
     func cancelEditor() {
         clearEditorFields()
         editingAccountID = nil
+        editingDetailsAccountID = nil
         isEditorPresented = false
     }
 
@@ -133,6 +156,12 @@ final class ProviderAccountsModel: CustomStringConvertible, CustomDebugStringCon
     func saveEditor() async {
         guard !isBusy else { return }
         editorErrorMessage = nil
+
+        if let detailsAccountID = editingDetailsAccountID {
+            await saveDetails(accountID: detailsAccountID)
+            return
+        }
+
         let secret = Data(secretEntry.utf8)
         secretEntry = ""
 
@@ -192,6 +221,44 @@ final class ProviderAccountsModel: CustomStringConvertible, CustomDebugStringCon
             isEditorPresented = false
         } else {
             editorErrorMessage = errorMessage ?? "The credential change could not be completed. Try again."
+            errorMessage = nil
+        }
+    }
+
+    private func saveDetails(accountID: UUID) async {
+        let trimmedBaseURL = baseURLText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let baseURL: URL?
+        if trimmedBaseURL.isEmpty {
+            baseURL = nil
+        } else if let parsedURL = URL(string: trimmedBaseURL) {
+            baseURL = parsedURL
+        } else {
+            editorErrorMessage = ProviderConfigurationError.invalidBaseURL.localizedDescription
+            return
+        }
+
+        let configuration: ProviderAccountConfiguration
+        do {
+            configuration = try ProviderAccountConfiguration(
+                provider: ProviderID(rawValue: providerIdentifier),
+                displayName: accountName,
+                baseURL: baseURL
+            )
+        } catch let error as ProviderConfigurationError {
+            editorErrorMessage = error.localizedDescription
+            return
+        } catch {
+            editorErrorMessage = "The account details could not be validated. Check the name and URL."
+            return
+        }
+
+        let succeeded = await performMutation(successMessage: "Account details updated.") {
+            try await service.updateAccountDetails(accountID: accountID, configuration: configuration)
+        }
+        if succeeded {
+            isEditorPresented = false
+        } else {
+            editorErrorMessage = errorMessage ?? "The account details could not be saved. Try again."
             errorMessage = nil
         }
     }
