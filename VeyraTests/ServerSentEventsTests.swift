@@ -102,4 +102,19 @@ final class ServerSentEventsTests: XCTestCase {
         let result = try parse([Data("event: first\ndata: a\n\ndata: b\n\n".utf8)])
         XCTAssertEqual(result.events.map(\.event), ["first", nil])
     }
+
+    func testIdContainingNULIsIgnoredAndKeepsThePreviousIdentifier() throws {
+        let result = try parse([Data("id: 5\ndata: a\n\nid: 6\u{0}7\ndata: b\n\n".utf8)])
+        XCTAssertEqual(result.events.map(\.id), ["5", "5"])
+    }
+
+    func testExplicitEventNamesApplyOnlyToTheirOwnEvent() throws {
+        let result = try parse([Data("event: first\ndata: a\n\nevent: second\ndata: b\n\ndata: c\n\n".utf8)])
+        XCTAssertEqual(result.events.map(\.event), ["first", "second", nil])
+    }
+
+    func testCarriageReturnAtChunkEndFollowedByLineFeedIsOneLineBreak() throws {
+        let result = try parse([Data("data: x\r".utf8), Data("\ndata: y\r\n\r\n".utf8)])
+        XCTAssertEqual(result.events.map(\.data), ["x\ny"])
+    }
 }

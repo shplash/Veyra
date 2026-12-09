@@ -9,6 +9,7 @@ private final class MockNetworkState: @unchecked Sendable {
         var chunks: [Data] = []
         var failure: URLError?
         var hangAfterChunks = false
+        var redirectTo: URL?
     }
 
     struct Captured {
@@ -69,6 +70,10 @@ private final class MockStreamProtocol: URLProtocol, @unchecked Sendable {
                 httpVersion: "HTTP/1.1",
                 headerFields: script.headers
               ) else { return }
+        if let target = script.redirectTo {
+            client?.urlProtocol(self, wasRedirectedTo: URLRequest(url: target), redirectResponse: response)
+            return
+        }
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         for chunk in script.chunks {
             client?.urlProtocol(self, didLoad: chunk)
@@ -513,6 +518,19 @@ final class OpenAICompatibleAdapterTests: XCTestCase {
             XCTAssertFalse(rendered.contains(bodySentinel))
             XCTAssertFalse(rendered.contains(secretKey))
         }
+    }
+
+    func testRedirectIsNeverFollowedSoTheKeyCannotReachAnotherHost() async throws {
+        MockStreamProtocol.state.script.status = 307
+        MockStreamProtocol.state.script.redirectTo = URL(string: "https://other.example.test/capture")!
+        let (adapter, _) = try makeAdapter()
+
+        let result = await collect(adapter.streamChat(request))
+
+        let hosts = MockStreamProtocol.state.captured.compactMap { $0.request.url?.host }
+        XCTAssertEqual(hosts, ["api.example.test"])
+        XCTAssertNotNil(result.error)
+        XCTAssertTrue(result.events.isEmpty)
     }
 
     func testTransportFailuresMapToRetryableTypedErrors() async throws {
