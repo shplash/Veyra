@@ -98,6 +98,18 @@ jobs:
 
           printf 'Resolve simulator\t%s\n' "$(($(date +%s) - start))" >> "$TIMING_FILE"
 
+      - name: Boot simulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          start=$(date +%s)
+
+          # Boot and wait for the simulator before xcodebuild starts so that
+          # the test step does not spend minutes waiting for it silently.
+          xcrun simctl bootstatus "${{ steps.simulator.outputs.id }}" -b
+
+          printf 'Boot simulator\t%s\n' "$(($(date +%s) - start))" >> "$TIMING_FILE"
+
       - name: Typecheck provider contracts independently
         shell: bash
         run: |
