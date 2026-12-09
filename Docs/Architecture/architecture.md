@@ -212,7 +212,7 @@ Current source at `b8ecad03cd4d0eebff122d52ae6679bdc753dc53` retains that storag
 
 V1/V2 are frozen; V3 adds a durable credential-cleanup outbox and permits accounts without credentials. The app constructs one Keychain actor, one coordinator and one presentation model. Settings exposes add, replace/restore, remove-credential and delete-account actions without networking. Cleanup intent precedes new secret writes; metadata-reference changes and old-reference cleanup are saved together. An operation gate prevents recovery racing suspended mutations. Startup/list/pre-post mutation/explicit recovery is idempotent and never deletes a live reference.
 
-New migration, lifecycle and presentation tests require fresh hosted execution; historical foundation evidence does not establish their success. Attachment deletion, path TOCTOU, stale pruning snapshots, legacy ownership and release replacement remain separate findings tracked in the security model. No Phase 2 adapter, provider request, workflow change or ownership reassignment is included.
+Migration, lifecycle and presentation tests passed in hosted run [48296593887](https://github.com/shplash/Veyra/actions/runs/48296593887) at `1bf4b78` (145 tests, 0 failed, 0 skipped). Attachment deletion, path TOCTOU, stale pruning snapshots, legacy ownership and release replacement remain separate findings tracked in the security model. No Phase 2 adapter, provider request, workflow change or ownership reassignment is included.
 
 ### Continuing coverage requirements
 

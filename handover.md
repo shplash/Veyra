@@ -5,8 +5,8 @@
 - **Repository:** `https://github.com/shplash/Veyra` (private); default branch `main`.
 - **Working branch:** `feat/phase-1-foundation`.
 - **Pull request:** [#3](https://github.com/shplash/Veyra/pull/3), open and unmerged. PR #2 was merged on 7 December; Phase 0 is historical, not the current work branch.
-- **Lifecycle source:** working-tree implementation after baseline `1a174108a276f84988c53781117791b02d01f9d6`; commit and hosted validation pending.
-- **Historical tested source:** `b8ecad03cd4d0eebff122d52ae6679bdc753dc53` (95/0/0); latest baseline-tree CI `48056827884` also passed. Neither validates the new lifecycle source.
+- **Lifecycle source:** `1bf4b78` (tests and warning fix on top of `11fe825`), hosted run [48296593887](https://github.com/shplash/Veyra/actions/runs/48296593887): 145 tests executed, 0 failed, 0 skipped; Foundation-only typecheck, unsigned Release build passed; the unused-result warnings from `11fe825` no longer appear. Run [48157401848](https://github.com/shplash/Veyra/actions/runs/48157401848) at `11fe825` passed 143 tests (historical). Earlier run `48156771596` at `2651259` failed before tests (Optional initialiser inside a Predicate macro; missing explicit switch return) and was fixed in `11fe825`.
+- **Historical tested source:** `b8ecad03cd4d0eebff122d52ae6679bdc753dc53` (95/0/0) and baseline `1a17410` (CI `48056827884`); they predate the lifecycle.
 - **Milestone:** Phase 1 persistence, credential security and provider-neutral contracts. Phase 2 has not started.
 - **Recovery:** fixed Swift 6 schema metadata isolation, rebuilt historical UUID-only project relationships during migration, hardened local storage and validated imported provider configuration/diagnostics.
 
@@ -18,13 +18,15 @@ Implementation covers secure add, replace/restore, remove-credential and confirm
 
 Frozen V1/V2 migrate through additive V3 (nullable credential reference plus durable non-secret cleanup outbox). Persist intent before a new Keychain write; atomically commit account reference and old-secret cleanup. Failure before commit preserves the old credential. Recovery at startup, list load, before/after operations and explicit retry handles missing items idempotently, retains locked/unavailable jobs and checks live references. A coordinator gate prevents overlapping mutations/recovery across suspension points. Failed submission cleanup is visible independently of the operation error.
 
-Current-source tests/build are pending. Authored tests cover outbox/write/save/deletion failure ordering, actual disk reopen, shared-reference protection, replacement after removal, operation overlap, presentation redaction and failed-submission retry. No rendered UI or physical-device security proof is claimed.
+Hosted CI at `1bf4b78` (run `48296593887`: 145 tests, 0 failed, 0 skipped) executed these tests and passed. Tests cover outbox/write/save/deletion failure ordering, actual disk reopen, shared-reference protection, replacement after removal, operation overlap, presentation redaction and failed-submission retry. No rendered UI or physical-device security proof is claimed.
+
+Independent review (9 December): a Nemotron 3 Ultra adversarial review and a Nemotron test-gap analysis were validated against source. Confirmed gaps: multi-item cleanup with one failing delete, and a live reference with pending cleanup after reopen; both now have tests (`1bf4b78`). The vacuous redaction assertion was replaced with a real failure path. Reviewer claims about a leaked operation gate, an ungated drain after a mutation, startup recovery latching, and synchronous secret deletion were checked against the code and did not hold (details under Review outcome in the vault Progress note). Residual and deferred items are unchanged. No physical-device or locked-device proof.
 
 Audit A is addressed for provider credentials only; B attachment TOCTOU is deferred; C stale attachment snapshots is contained (all eight callers are tests, production pruning disabled); D legacy UUID/relationship ownership and E release clobber/broad cleanup are deferred; F independent Keychain owners remain unsupported, contained by one app owner. Original deferred scenarios remain possible; no new attachment/release/ownership exposure is introduced. Exact residuals and prerequisite milestones are in `Docs/Security/security-model.md` under Outstanding closure-audit findings. Attachment-byte deletion is not coordinated.
 
-Next: finish targeted review, bounded secret scan, commit/push only this branch, inspect actual hosted tests and unsigned Release IPA, record exact evidence and leave PR #3 unmerged. No paid/provider call, new dependency, README/workflow edit, release/prune or Phase 2 work is authorised.
+Next: independent review of Phase 1, fix findings, rerun hosted CI; leave PR #3 unmerged. No paid/provider call, new dependency, README/workflow edit, release/prune or Phase 2 work is authorised.
 
-The foundation evidence below is historical and remains scope-limited; earlier API-only/UI-absent statements describe that baseline, not the new unverified lifecycle.
+The foundation evidence below is historical; earlier API-only/UI-absent statements describe the pre-lifecycle baseline. Build 16 IPA `Veyra-0.1.0-16.ipa` SHA-256 `6beb347626eba1842137040425ffdc185713916d80747fd849bdca53fee73b04` (unsigned, arm64, bundle `com.shplash.veyra`); artifact digest matched. Successful run still logs unused-result warnings in ProviderAccountsModel and the known CoreData checksum diagnostic.
 
 ## Historical Phase 0 implementation
 
